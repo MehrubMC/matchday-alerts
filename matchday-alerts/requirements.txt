@@ -1,4 +1,0 @@
-requests
-python-dotenv
-beautifulsoup4
-pandas
