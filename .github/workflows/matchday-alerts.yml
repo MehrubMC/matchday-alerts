@@ -1,0 +1,62 @@
+name: Matchday Alerts
+
+on:
+  schedule:
+    # GitHub's own timer is unreliable, so an outside timer also triggers this
+    - cron: "*/15 * * * *"
+  # adds a Run workflow button in the Actions tab; type --demo or --force in the box
+  workflow_dispatch:
+    inputs:
+      flags:
+        description: "Optional: --demo (sample alerts) or --force (skip timing)"
+        required: false
+        default: ""
+
+# runs wait their turn instead of overlapping, so the alert memory stays correct
+concurrency:
+  group: matchday-alerts
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          # keeps downloaded packages (pandas is big) so runs start faster
+          cache: "pip"
+
+      - name: Install packages
+        run: pip install -r requirements.txt
+
+      - name: Get today's date
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      # keeps today's fixture list so we only fetch it once per day
+      - name: Restore fixture cache
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: fixtures-${{ steps.date.outputs.today }}
+
+      # remembers which alerts were already sent. Every run saves a new copy,
+      # and the next run starts from the most recent one.
+      - name: Restore sent-alerts memory
+        uses: actions/cache@v4
+        with:
+          path: state
+          key: sent-${{ github.run_id }}
+          restore-keys: sent-
+
+      # the webhook and API key come from the repo's secrets, never from the code
+      - name: Run the pipeline
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+        run: python main.py ${{ github.event.inputs.flags }}
