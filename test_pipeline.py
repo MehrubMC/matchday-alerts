@@ -337,10 +337,24 @@ class TestFormationDrawing(unittest.TestCase):
         self.assertEqual(lines[3].strip(), "Isak")
         self.assertEqual(lines[4].split(), ["Ngumoha", "Wirtz", "Barcola"])
         self.assertEqual(lines[5].split(),
-                         ["Szoboszlai", "Mac", "Allister"])
+                         ["Mac", "Allister", "Szoboszlai"])
         self.assertEqual(lines[6].split(),
                          ["Kerkez", "van", "Dijk", "Jacquet", "Araujo"])
         self.assertEqual(lines[7].strip(), "Becker")
+
+    def test_barcelona_4141_is_drawn_in_rows(self):
+        xi = make_xi(["Joan Garcia", "Jules Kounde", "Gerard Martin", "Rodri",
+                      "Pau Cubarsi", "Eric Garcia", "Karim Adeyemi",
+                      "Fermin Lopez", "Raphinha", "Dani Olmo",
+                      "Anthony Gordon"])
+        lines = main.draw_formation("Barcelona", "4-1-4-1", xi).split("\n")
+        self.assertEqual(lines[3].strip(), "Raphinha")
+        self.assertEqual(sorted(lines[4].split()),
+                         ["Adeyemi", "Gordon", "Lopez", "Olmo"])
+        self.assertEqual(lines[5].strip(), "Rodri")
+        self.assertEqual(lines[6].split(),
+                         ["Martin", "Garcia", "Cubarsi", "Kounde"])
+        self.assertEqual(lines[7].strip(), "Garcia")
 
     def test_formation_without_a_layout_is_not_drawn(self):
         self.assertEqual(main.draw_formation("Barcelona", "4-4-2", FULL_XI), "")

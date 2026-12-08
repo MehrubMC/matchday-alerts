@@ -844,7 +844,8 @@ def bench_lines(substitutes, watched_names):
 # to right order as you'd see them on the pitch.
 FORMATION_LAYOUTS = {
     "4-3-3": [[3, 6, 5, 2], [8, 7, 4], [11, 9, 10]],
-    "4-2-3-1": [[3, 6, 5, 2], [8, 4], [11, 10, 7], [9]],
+    "4-2-3-1": [[3, 6, 5, 2], [4, 8], [11, 10, 7], [9]],
+    "4-1-4-1": [[3, 6, 5, 2], [4], [11, 8, 10, 7], [9]],
 }
 
 
