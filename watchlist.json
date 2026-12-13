@@ -7,7 +7,11 @@
   "leagues": [
     "eng.1",
     "esp.1",
-    "uefa.champions"
+    "ger.1",
+    "ita.1",
+    "fra.1",
+    "uefa.champions",
+    "uefa.europa"
   ],
   "player_league": "eng.1",
   "players": [

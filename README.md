@@ -16,6 +16,25 @@ through GitHub Actions.
   answers for matches within about a day of today, which is all this needs.
   It uses 1 request per day for fixtures plus 1 per watched-club match.
 
+## The website (multi-user)
+
+Anyone can use it without cloning anything. They open the website (`docs/`), click
+**Add to Discord** to pick a server and channel, type their **FPL team ID** to
+import their 15 players, tick the clubs they follow, and press Save. After that
+alerts arrive on their own.
+
+- **Website:** plain HTML, CSS and JavaScript in `docs/`, hosted on GitHub Pages.
+- **Function:** `supabase/functions/api` finishes the Discord sign-in, imports FPL
+  squads (FPL blocks browsers), saves settings and sends test alerts.
+- **Database:** two Supabase tables, `subscribers` and `sent_alerts`
+  (`supabase/schema.sql`), locked down so only the function and the pipeline can
+  read them.
+- **Pipeline:** with `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` set, one run loads
+  every subscriber, fetches ESPN and FPL once, and sends each person only their
+  own alerts. Without them it still runs for one person from `watchlist.json`.
+
+See `SETUP-WEB.md` for the full setup, step by step.
+
 ## What it does
 
 1. **Once the next FPL deadline is under 120 minutes away:** sends (once per gameweek) a squad status table (built with
@@ -42,7 +61,9 @@ alert is never sent twice. GitHub Actions keeps that file between runs with its 
 7. `python main.py --force --date 2026-11-08` replays a past matchday with real lineups from ESPN (change the date to any day with matches). Good for testing when there are no games today.
 8. `python main.py --squad` prints your squad's status table from live FPL data.
 9. `python main.py --demo-deadline` sends a sample pre-deadline alert (squad table and a scraped headline) from fake data.
-10. `python -m unittest test_pipeline.py -v` runs the mock-data tests.
+10. `python -m unittest test_pipeline.py -v` runs the mock-data tests for the pipeline.
+11. `node --test supabase/test-function.mjs` tests the function, and `node --test tests-web/site.test.mjs` tests the website (run `npm install jsdom` first). Neither needs any accounts.
+12. `python main.py --subscribers` shows how many people are signed up (needs the Supabase settings).
 
 ## GitHub Actions
 

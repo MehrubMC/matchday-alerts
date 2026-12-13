@@ -754,6 +754,352 @@ class TestHeadlineRule(unittest.TestCase):
         self.assertNotIn("man", words)
 
 
+class FakeResponse:
+    """A stand-in for a requests response."""
+
+    def __init__(self, status_code=200, text="", data=None):
+        self.status_code = status_code
+        self.text = text
+        self._data = data
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise main.requests.exceptions.HTTPError(str(self.status_code))
+
+    def json(self):
+        if self._data is None:
+            raise ValueError("no json")
+        return self._data
+
+
+CONFIG = {"leagues": ["eng.1", "esp.1"], "player_league": "eng.1",
+          "news_pages": []}
+
+
+class TestSubscribers(unittest.TestCase):
+    """Loading people who signed up on the website."""
+
+    def test_settings_become_a_watchlist(self):
+        settings = {"players": ["Haaland"], "clubs": ["Barcelona"],
+                    "player_clubs": {"Haaland": "Man City"}}
+        wl = main.build_user_watchlist(settings, CONFIG)
+        self.assertEqual(wl["clubs"], [{"name": "Barcelona"}])
+        self.assertEqual(wl["players"], ["Haaland"])
+        self.assertEqual(wl["leagues"], ["eng.1", "esp.1"])
+        self.assertEqual(wl["player_clubs"], {"Haaland": "Man City"})
+
+    def test_missing_settings_give_an_empty_watchlist(self):
+        wl = main.build_user_watchlist({}, CONFIG)
+        self.assertEqual(wl["players"], [])
+        self.assertEqual(wl["clubs"], [])
+
+    def test_people_with_nothing_to_watch_are_skipped(self):
+        rows = [
+            {"id": "a", "webhook_url": "https://hook/a",
+             "settings": {"players": ["Haaland"], "clubs": []}},
+            {"id": "b", "webhook_url": "https://hook/b",
+             "settings": {"players": [], "clubs": []}},
+            {"id": "c", "webhook_url": "https://hook/c", "settings": None},
+        ]
+        with patch("main.supabase_get_all", return_value=rows):
+            users = main.load_subscribers(CONFIG)
+        self.assertEqual([u["id"] for u in users], ["a"])
+        self.assertEqual(users[0]["webhook_url"], "https://hook/a")
+
+    def test_unreachable_database_gives_none(self):
+        with patch("main.supabase_get_all", return_value=None):
+            self.assertIsNone(main.load_subscribers(CONFIG))
+
+
+class TestSupabaseCalls(unittest.TestCase):
+    """The small helpers that talk to Supabase's REST API."""
+
+    ENV = {"SUPABASE_URL": "https://x.supabase.co/",
+           "SUPABASE_SERVICE_KEY": "secret"}
+
+    def test_multi_user_mode_needs_both_settings(self):
+        with patch.dict(os.environ, self.ENV):
+            self.assertTrue(main.supabase_enabled())
+        with patch.dict(os.environ, {"SUPABASE_URL": "https://x"}, clear=True):
+            self.assertFalse(main.supabase_enabled())
+
+    def test_request_sends_the_key_and_returns_json(self):
+        with patch.dict(os.environ, self.ENV), patch(
+                "main.requests.request",
+                return_value=FakeResponse(200, "[1]", [1])) as call:
+            result = main.supabase_request("GET", "subscribers", {"a": "b"})
+        self.assertEqual(result, [1])
+        args, kwargs = call.call_args
+        self.assertEqual(args[1], "https://x.supabase.co/rest/v1/subscribers")
+        self.assertEqual(kwargs["headers"]["apikey"], "secret")
+
+    def test_new_style_secret_keys_are_only_sent_as_apikey(self):
+        env = {"SUPABASE_URL": "https://x.supabase.co",
+               "SUPABASE_SERVICE_KEY": "sb_secret_abc"}
+        with patch.dict(os.environ, env), patch(
+                "main.requests.request",
+                return_value=FakeResponse(200, "[]", [])) as call:
+            main.supabase_request("GET", "subscribers")
+        headers = call.call_args[1]["headers"]
+        self.assertEqual(headers["apikey"], "sb_secret_abc")
+        self.assertNotIn("Authorization", headers)
+
+    def test_empty_body_gives_an_empty_list(self):
+        with patch.dict(os.environ, self.ENV), patch(
+                "main.requests.request", return_value=FakeResponse(201, "")):
+            self.assertEqual(main.supabase_request("POST", "sent_alerts"), [])
+
+    def test_failed_request_gives_none(self):
+        with patch.dict(os.environ, self.ENV), patch(
+                "main.requests.request", return_value=FakeResponse(500, "no")):
+            self.assertIsNone(main.supabase_request("GET", "subscribers"))
+
+    def test_get_all_keeps_asking_until_a_short_page(self):
+        pages = [[{"n": i} for i in range(1000)], [{"n": 1}, {"n": 2}]]
+        with patch("main.supabase_request", side_effect=pages) as call:
+            rows = main.supabase_get_all("subscribers", {})
+        self.assertEqual(len(rows), 1002)
+        self.assertEqual(call.call_args_list[1][0][2]["offset"], "1000")
+
+    def test_sent_alerts_are_grouped_by_person(self):
+        rows = [{"subscriber_id": "a", "key": "lineup:1",
+                 "sent_at": "2026-12-05T14:45:00+00:00"},
+                {"subscriber_id": "a", "key": "deadline:GW1",
+                 "sent_at": "2026-12-05T04:00:00.123456+00:00"},
+                {"subscriber_id": "b", "key": "lineup:1",
+                 "sent_at": "2026-12-05T14:45:00Z"}]
+        with patch("main.supabase_get_all", return_value=rows):
+            sent = main.load_sent_from_db(NOW)
+        self.assertEqual(sorted(sent["a"]), ["deadline:GW1", "lineup:1"])
+        self.assertIn("lineup:1", sent["b"])
+
+
+class TestWebhooks(unittest.TestCase):
+    """Sending to a Discord webhook and reading what comes back."""
+
+    def test_204_means_sent(self):
+        with patch("main.requests.post", return_value=FakeResponse(204)):
+            self.assertEqual(main.send_to_webhook("https://h", "hi"), "ok")
+
+    def test_deleted_webhook_is_reported_as_gone(self):
+        with patch("main.requests.post", return_value=FakeResponse(404, "x")):
+            self.assertEqual(main.send_to_webhook("https://h", "hi"), "gone")
+
+    def test_rate_limit_is_just_a_failure(self):
+        with patch("main.requests.post", return_value=FakeResponse(429, "x")):
+            self.assertEqual(main.send_to_webhook("https://h", "hi"), "failed")
+
+    def test_network_error_is_a_failure(self):
+        error = main.requests.exceptions.ConnectionError("down")
+        with patch("main.requests.post", side_effect=error):
+            self.assertEqual(main.send_to_webhook("https://h", "hi"), "failed")
+
+    def test_long_messages_are_trimmed(self):
+        with patch("main.requests.post",
+                   return_value=FakeResponse(204)) as call:
+            main.send_to_webhook("https://h", "x" * 3000)
+        self.assertLess(len(call.call_args[1]["json"]["content"]), 2000)
+
+    def test_delivery_stops_when_the_webhook_is_gone(self):
+        user = {"id": "a", "webhook_url": "https://h"}
+        with patch("main.send_to_webhook", return_value="gone") as call:
+            result = main.deliver_alerts(user, [("k1", "one"), ("k2", "two")])
+        self.assertTrue(result["gone"])
+        self.assertEqual(result["handled"], [])
+        self.assertEqual(call.call_count, 1)
+
+    def test_empty_messages_are_handled_without_sending(self):
+        user = {"id": "a", "webhook_url": "https://h"}
+        with patch("main.send_to_webhook") as call:
+            result = main.deliver_alerts(user, [("k1", "")])
+        self.assertEqual(result["handled"], ["k1"])
+        call.assert_not_called()
+
+    def test_dry_run_sends_nothing_and_remembers_nothing(self):
+        user = {"id": "a", "webhook_url": "https://h"}
+        with patch("main.send_to_webhook") as call:
+            result = main.deliver_alerts(user, [("k1", "text")], True)
+        self.assertEqual(result["handled"], [])
+        call.assert_not_called()
+
+
+class TestSharedFetching(unittest.TestCase):
+    """Everyone shares one request per page, lineup and league."""
+
+    def setUp(self):
+        main.reset_run_caches()
+
+    def test_a_lineup_is_fetched_once_for_everyone(self):
+        fixture = make_fixture(60)
+        data = {"rosters": []}
+        with patch("main.get_json", return_value=data) as call:
+            main.fetch_lineups(fixture)
+            main.fetch_lineups(fixture)
+            main.fetch_lineups(fixture)
+        self.assertEqual(call.call_count, 1)
+
+    def test_a_news_page_is_fetched_once(self):
+        with patch("main.requests.get",
+                   return_value=FakeResponse(200, "<p>hi</p>")) as call:
+            main.get_text("https://news.example/feed")
+            main.get_text("https://news.example/feed")
+        self.assertEqual(call.call_count, 1)
+
+    def test_leagues_are_cached_for_the_day(self):
+        board = {"events": [{"id": "1", "date": "2026-11-14T15:00Z",
+                             "competitions": [{"competitors": [
+                                 {"homeAway": "home",
+                                  "team": {"displayName": "Arsenal"}},
+                                 {"homeAway": "away",
+                                  "team": {"displayName": "Chelsea"}}]}]}]}
+        start = os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            try:
+                with patch("main.get_json", return_value=board) as call:
+                    first = main.get_all_fixtures("2026-11-14", ["eng.1"])
+                    second = main.get_all_fixtures("2026-11-14", ["eng.1"])
+                self.assertEqual(call.call_count, 1)
+                self.assertEqual(first, second)
+                self.assertEqual(first[0]["home"], "Arsenal")
+            finally:
+                os.chdir(start)
+
+    def test_a_failed_league_is_retried_next_time(self):
+        start = os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            try:
+                with patch("main.get_json", return_value=None) as call:
+                    self.assertEqual(
+                        main.get_all_fixtures("2026-11-14", ["eng.1"]), [])
+                    main.get_all_fixtures("2026-11-14", ["eng.1"])
+                self.assertEqual(call.call_count, 2)
+            finally:
+                os.chdir(start)
+
+    def test_fixtures_are_filtered_per_person(self):
+        city = make_fixture(60)
+        other = {"id": "5", "league": "esp.1", "timestamp": 1,
+                 "home": "Sevilla", "away": "Getafe"}
+        barca = {"id": "6", "league": "esp.1", "timestamp": 1,
+                 "home": "Barcelona", "away": "Celta Vigo"}
+        wl = {"clubs": [{"name": "Barcelona"}], "player_league": "eng.1"}
+        kept = main.filter_fixtures([city, other, barca], wl)
+        self.assertEqual([f["id"] for f in kept], ["9", "6"])
+
+
+FPL_FOR_USERS = {
+    "events": [{"is_next": True, "name": "Gameweek 15",
+                "deadline_time": "2030-01-01T00:00:00Z"}],
+    "teams": [{"id": 1, "name": "Man City"}, {"id": 2, "name": "Chelsea"}],
+    "elements": [
+        {"web_name": "Haaland", "first_name": "Erling", "team": 1,
+         "status": "a", "news": "", "chance_of_playing_next_round": None},
+        {"web_name": "Palmer", "first_name": "Cole", "team": 2,
+         "status": "a", "news": "", "chance_of_playing_next_round": None},
+    ],
+}
+
+
+def make_user(user_id, players, clubs):
+    settings = {"players": players, "clubs": clubs, "player_clubs": {}}
+    return {"id": user_id, "webhook_url": "https://hook/" + user_id,
+            "watchlist": main.build_user_watchlist(settings, CONFIG)}
+
+
+class TestManyPeople(unittest.TestCase):
+    """The whole run for several subscribers at once."""
+
+    def setUp(self):
+        main.reset_run_caches()
+        self.deactivated = []
+
+    def lineup_out(self):
+        return make_full_lineups(True)
+
+    def test_each_person_gets_their_own_alert(self):
+        fixture = make_fixture(60)
+        one = make_user("one", ["Haaland"], [])
+        two = make_user("two", [], ["Liverpool"])
+        with patch("main.fetch_lineups", return_value=self.lineup_out()):
+            first = main.process_user(one, NOW, "2026-11-14", False,
+                                      FPL_FOR_USERS, [fixture], {})
+            second = main.process_user(two, NOW, "2026-11-14", False,
+                                       FPL_FOR_USERS, [fixture], {})
+        self.assertIn("Haaland", first[0][1])
+        self.assertNotIn("Haaland", second[0][1])
+        self.assertIn("Liverpool XI", second[0][1])
+
+    def test_someone_with_nothing_in_the_match_gets_no_message(self):
+        fixture = make_fixture(60)
+        stranger = make_user("x", ["Palmer"], ["Arsenal"])
+        with patch("main.fetch_lineups", return_value=self.lineup_out()):
+            alerts = main.process_user(stranger, NOW, "2026-11-14", False,
+                                       FPL_FOR_USERS, [fixture], {})
+        self.assertEqual(alerts, [("lineup:9", "")])
+
+    def run_main(self, users, database, sent_calls):
+        fixture = make_fixture(60)
+        fixture["timestamp"] = datetime.now(timezone.utc).timestamp() + 3600
+
+        def fake_send(url, message):
+            sent_calls.append((url, message))
+            return "gone" if url.endswith("gone") else "ok"
+
+        def fake_save(rows):
+            for row in rows:
+                database.setdefault(row["subscriber_id"], {})[
+                    row["key"]] = 1.0
+
+        patches = [
+            patch("sys.argv", ["main.py"]),
+            patch("main.load_dotenv"),
+            patch("main.load_watchlist", return_value=dict(CONFIG)),
+            patch("main.supabase_enabled", return_value=True),
+            patch("main.load_subscribers", return_value=users),
+            patch("main.load_sent_from_db", side_effect=lambda now: database),
+            patch("main.save_sent_to_db", side_effect=fake_save),
+            patch("main.prune_sent_in_db"),
+            patch("main.get_json", return_value=FPL_FOR_USERS),
+            patch("main.get_all_fixtures", return_value=[fixture]),
+            patch("main.fetch_lineups", return_value=self.lineup_out()),
+            patch("main.send_to_webhook", side_effect=fake_send),
+            patch("main.deactivate_subscriber",
+                  side_effect=self.deactivated.append),
+        ]
+        for p in patches:
+            p.start()
+        try:
+            main.main()
+        finally:
+            for p in patches:
+                p.stop()
+
+    def test_everyone_is_alerted_once_and_not_again(self):
+        users = [make_user("one", ["Haaland"], []),
+                 make_user("two", [], ["Liverpool"])]
+        database = {}
+        calls = []
+        self.run_main(users, database, calls)
+        self.assertEqual(sorted(url for url, message in calls),
+                         ["https://hook/one", "https://hook/two"])
+        self.assertIn("lineup:9", database["one"])
+        self.assertIn("lineup:9", database["two"])
+
+        again = []
+        self.run_main(users, database, again)
+        self.assertEqual(again, [])
+
+    def test_a_deleted_webhook_pauses_that_person(self):
+        users = [make_user("gone", ["Haaland"], []),
+                 make_user("fine", ["Haaland"], [])]
+        calls = []
+        self.run_main(users, {}, calls)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.deactivated, ["gone"])
+
+
 class TestEmptyDayAndTiming(unittest.TestCase):
     """A day with no matches, and the check-window maths."""
     def test_no_fixtures_does_not_crash(self):

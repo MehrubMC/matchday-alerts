@@ -1,0 +1,320 @@
+/* Matchday Alerts website. Dark blue, tan and green, like the project slides. */
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: #f6f5e8;
+  color: #08263b;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.wrap {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+.top {
+  background: #08263b;
+  color: #f6f5e8;
+  padding: 14px 0;
+}
+
+.top .wrap {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.brand {
+  color: #f6f5e8;
+  font-weight: bold;
+  font-size: 20px;
+  text-decoration: none;
+}
+
+.tagline {
+  color: #b9c7d0;
+  font-size: 14px;
+}
+
+h1 {
+  font-size: 34px;
+  line-height: 1.15;
+  margin: 0 0 12px;
+}
+
+h2 {
+  font-size: 22px;
+  margin: 32px 0 10px;
+}
+
+h2.tight {
+  margin: 0 0 6px;
+}
+
+.hero {
+  padding: 36px 0 8px;
+}
+
+.lead {
+  font-size: 18px;
+  max-width: 640px;
+}
+
+.small {
+  font-size: 14px;
+  color: #4a5d6b;
+}
+
+.small.light {
+  color: #8fa0ab;
+  margin: 8px 0 0;
+}
+
+code {
+  background: #e7e5cf;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.message {
+  margin: 20px 0 0;
+  padding: 12px 16px;
+  border-radius: 6px;
+  border: 1px solid #c9c7a8;
+  background: #ffffff;
+}
+
+.message.error {
+  border-color: #c0504d;
+  background: #fbeceb;
+  color: #7a1f1c;
+}
+
+.message.success {
+  border-color: #4d837a;
+  background: #e8f1ef;
+  color: #1f4a43;
+}
+
+.button {
+  font-family: inherit;
+  font-size: 15px;
+  padding: 9px 16px;
+  border-radius: 6px;
+  border: 2px solid #4d837a;
+  background: #ffffff;
+  color: #2f5f57;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: #e8f1ef;
+}
+
+.button.primary {
+  background: #4d837a;
+  color: #ffffff;
+}
+
+.button.primary:hover {
+  background: #3d6b63;
+}
+
+.button.big {
+  font-size: 18px;
+  padding: 13px 26px;
+  margin: 8px 0 4px;
+}
+
+.button.danger {
+  border-color: #c0504d;
+  color: #a33b38;
+}
+
+.button.danger:hover {
+  background: #fbeceb;
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.steps {
+  padding-left: 22px;
+}
+
+.steps li {
+  margin-bottom: 8px;
+}
+
+.plain {
+  padding-left: 20px;
+}
+
+.plain li {
+  margin-bottom: 8px;
+}
+
+.card {
+  background: #ffffff;
+  border: 1px solid #d9d8c0;
+  border-radius: 8px;
+  padding: 18px 20px;
+  margin: 18px 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.row.between {
+  justify-content: space-between;
+}
+
+.field {
+  font-family: inherit;
+  font-size: 15px;
+  padding: 9px 12px;
+  border: 1px solid #b9b8a0;
+  border-radius: 6px;
+  flex: 1 1 220px;
+  min-width: 0;
+  color: #08263b;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+.chip {
+  background: #e8f1ef;
+  border: 1px solid #b6d0cb;
+  border-radius: 16px;
+  padding: 4px 6px 4px 12px;
+  font-size: 14px;
+}
+
+.chip small {
+  color: #4a5d6b;
+  margin-left: 4px;
+}
+
+.chip button {
+  border: none;
+  background: transparent;
+  color: #4a5d6b;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0 6px;
+}
+
+.empty {
+  color: #4a5d6b;
+  font-size: 14px;
+}
+
+.group-title {
+  font-size: 15px;
+  margin: 14px 0 6px;
+}
+
+.checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 6px 12px;
+  margin-bottom: 10px;
+}
+
+.checks label {
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.discord {
+  background: #313338;
+  color: #dcddde;
+  border-radius: 8px;
+  padding: 14px 18px;
+  max-width: 560px;
+}
+
+.discord-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #ffffff;
+}
+
+.avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #5865f2;
+  display: inline-block;
+}
+
+.badge {
+  background: #5865f2;
+  color: #ffffff;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.discord-title {
+  margin: 10px 0 6px;
+  color: #ffffff;
+}
+
+.discord pre {
+  background: #2b2d31;
+  border: 1px solid #3f4147;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 0 0 8px;
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #dcddde;
+}
+
+.discord ul {
+  margin: 0;
+  padding-left: 22px;
+}
+
+footer {
+  margin: 40px auto 30px;
+  padding-top: 16px;
+  border-top: 1px solid #d9d8c0;
+}
+
+@media (max-width: 520px) {
+  h1 {
+    font-size: 28px;
+  }
+
+  .top .wrap {
+    flex-direction: column;
+  }
+}

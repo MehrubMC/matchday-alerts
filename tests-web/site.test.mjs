@@ -1,0 +1,279 @@
+// Tests for the website, run with:  node --test tests-web/site.test.mjs
+// They open docs/index.html in a pretend browser (jsdom, install it with
+// `npm install jsdom`) and use a fake server, so no accounts are needed.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
+
+var here = path.dirname(fileURLToPath(import.meta.url));
+var docs = path.join(here, "..", "docs");
+var html = fs.readFileSync(path.join(docs, "index.html"), "utf8");
+var configJs = fs.readFileSync(path.join(docs, "config.js"), "utf8");
+var appJs = fs.readFileSync(path.join(docs, "app.js"), "utf8");
+
+var SITE = "https://mehrubmc.github.io/matchday-alerts/";
+
+function tick() {
+  return new Promise(function (resolve) { setTimeout(resolve, 20); });
+}
+
+async function settle() {
+  for (var i = 0; i < 8; i++) { await tick(); }
+}
+
+// the demo's fake server pauses for a quarter of a second
+async function slowSettle() {
+  await new Promise(function (resolve) { setTimeout(resolve, 450); });
+}
+
+// Open the page. options: query, token, state, answer(action, body) -> {status, data}
+function openPage(options) {
+  options = options || {};
+  var dom = new JSDOM(html, {
+    url: SITE + (options.query || ""),
+    runScripts: "outside-only",
+    pretendToBeVisual: true
+  });
+  var window = dom.window;
+  var calls = [];
+  window.__confirmAnswer = options.confirm === undefined ? true : options.confirm;
+  window.confirm = function () { return window.__confirmAnswer; };
+  window.fetch = function (url, init) {
+    var body = JSON.parse(init.body);
+    calls.push(body);
+    var result = options.answer ? options.answer(body.action, body) : { status: 200, data: {} };
+    return Promise.resolve({
+      ok: result.status >= 200 && result.status < 300,
+      status: result.status,
+      json: function () { return Promise.resolve(result.data); }
+    });
+  };
+  if (options.token) { window.localStorage.setItem("matchday_token", options.token); }
+  if (options.state) { window.sessionStorage.setItem("matchday_state", options.state); }
+  var config = options.clientId === undefined ? configJs : configJs.replace("YOUR_DISCORD_CLIENT_ID", options.clientId);
+  window.eval(config);
+  window.eval(appJs);
+  return { window: window, document: window.document, calls: calls };
+}
+
+function visible(page, id) {
+  return !page.document.getElementById(id).hidden;
+}
+
+var SAVED = { players: ["Haaland", "Palmer"], clubs: ["Barcelona", "Bayern Munich"],
+  player_clubs: { Haaland: "Man City" }, fpl_team_id: 123 };
+
+function normalAnswers(action, body) {
+  if (action === "login") { return { status: 200, data: { token: "t".repeat(64), username: "Mehrub", settings: { players: [], clubs: [], player_clubs: {}, fpl_team_id: null } } }; }
+  if (action === "get") { return { status: 200, data: { username: "Mehrub", settings: SAVED, active: true } }; }
+  if (action === "save") { return { status: 200, data: { settings: body.settings } }; }
+  if (action === "import_fpl") { return { status: 200, data: { team_name: "My Team", gameweek: 14, players: [{ name: "Haaland", club: "Man City" }, { name: "Doku", club: "Man City" }] } }; }
+  if (action === "test") { return { status: 200, data: { sent: true } }; }
+  if (action === "delete") { return { status: 200, data: { deleted: true } }; }
+  return { status: 400, data: { error: "Unknown" } };
+}
+
+test("a new visitor sees the sign-up page, not the settings", function () {
+  var page = openPage({ clientId: "123" });
+  assert.equal(visible(page, "signed-out"), true);
+  assert.equal(visible(page, "signed-in"), false);
+  assert.equal(page.calls.length, 0);
+});
+
+test("the Discord link asks for the webhook permission and carries a state", function () {
+  var page = openPage({ clientId: "999" });
+  var url = page.window.buildAuthorizeUrl("abc123");
+  assert.ok(url.indexOf("https://discord.com/oauth2/authorize?") === 0);
+  assert.ok(url.indexOf("client_id=999") !== -1);
+  assert.ok(url.indexOf("response_type=code") !== -1);
+  assert.ok(url.indexOf("scope=identify%20webhook.incoming") !== -1);
+  assert.ok(url.indexOf("redirect_uri=" + encodeURIComponent(SITE)) !== -1);
+  assert.ok(url.indexOf("state=abc123") !== -1);
+});
+
+test("a site that isn't connected to Discord yet says so", function () {
+  var page = openPage();
+  page.document.getElementById("add-to-discord").click();
+  assert.match(page.document.getElementById("message").textContent, /config\.js/);
+});
+
+test("coming back from Discord signs the person in", async function () {
+  var page = openPage({ query: "?code=thecode&state=s1", state: "s1", answer: normalAnswers });
+  await settle();
+  assert.equal(page.calls.length, 1);
+  assert.equal(page.calls[0].action, "login");
+  assert.equal(page.calls[0].code, "thecode");
+  assert.equal(page.calls[0].redirect_uri, SITE);
+  assert.equal(visible(page, "signed-in"), true);
+  assert.equal(page.document.getElementById("username").textContent, "Mehrub");
+  assert.equal(page.window.localStorage.getItem("matchday_token").length, 64);
+  assert.equal(page.window.location.search, "");
+});
+
+test("a sign-in with the wrong state is rejected before anything is sent", async function () {
+  var page = openPage({ query: "?code=thecode&state=evil", state: "s1", answer: normalAnswers });
+  await settle();
+  assert.equal(page.calls.length, 0);
+  assert.equal(visible(page, "signed-in"), false);
+  assert.match(page.document.getElementById("message").textContent, /didn't match/);
+});
+
+test("a sign-in with no saved state is rejected", async function () {
+  var page = openPage({ query: "?code=thecode&state=s1", answer: normalAnswers });
+  await settle();
+  assert.equal(page.calls.length, 0);
+});
+
+test("a sign-in from somewhere other than Discord is rejected", async function () {
+  var page = openPage({ query: "?code=c&state=s1&iss=https%3A%2F%2Fevil.example", state: "s1", answer: normalAnswers });
+  await settle();
+  assert.equal(page.calls.length, 0);
+  assert.match(page.document.getElementById("message").textContent, /didn't come from Discord/);
+});
+
+test("cancelling on Discord shows a friendly message", async function () {
+  var page = openPage({ query: "?error=access_denied", answer: normalAnswers });
+  await settle();
+  assert.match(page.document.getElementById("message").textContent, /cancelled/);
+  assert.equal(page.calls.length, 0);
+});
+
+test("a failed login shows the server's message", async function () {
+  var page = openPage({ query: "?code=c&state=s1", state: "s1",
+    answer: function () { return { status: 400, data: { error: "Discord didn't create a webhook." } }; } });
+  await settle();
+  assert.match(page.document.getElementById("message").textContent, /webhook/);
+  assert.equal(visible(page, "signed-in"), false);
+});
+
+test("a returning visitor sees their saved players and clubs", async function () {
+  var page = openPage({ token: "x".repeat(64), answer: normalAnswers });
+  await settle();
+  assert.equal(page.calls[0].action, "get");
+  assert.equal(page.calls[0].token, "x".repeat(64));
+  assert.equal(visible(page, "signed-in"), true);
+  var chips = page.document.querySelectorAll("#players .chip");
+  assert.equal(chips.length, 2);
+  assert.match(chips[0].textContent, /Haaland/);
+  assert.match(chips[0].textContent, /Man City/);
+  var checked = [];
+  page.document.querySelectorAll("#clubs input:checked").forEach(function (box) { checked.push(box.parentNode.textContent.trim()); });
+  assert.deepEqual(checked.sort(), ["Barcelona", "Bayern Munich"]);
+});
+
+test("an expired token quietly signs the person out", async function () {
+  var page = openPage({ token: "x".repeat(64), answer: function () { return { status: 401, data: { error: "Please sign in again." } }; } });
+  await settle();
+  assert.equal(visible(page, "signed-out"), true);
+  assert.equal(page.window.localStorage.getItem("matchday_token"), null);
+});
+
+test("importing a squad fills the players and saves them", async function () {
+  var page = openPage({ token: "x".repeat(64), answer: normalAnswers });
+  await settle();
+  page.document.getElementById("fpl-id").value = "123";
+  page.document.getElementById("import-button").click();
+  await settle();
+  var actions = page.calls.map(function (call) { return call.action; });
+  assert.deepEqual(actions, ["get", "import_fpl", "save"]);
+  var saved = page.calls[2].settings;
+  assert.deepEqual(saved.players, ["Haaland", "Doku"]);
+  assert.deepEqual(saved.player_clubs, { Haaland: "Man City", Doku: "Man City" });
+  assert.equal(saved.fpl_team_id, 123);
+  assert.match(page.document.getElementById("import-status").textContent, /imported and saved/);
+});
+
+test("a team ID that isn't a number is caught before asking the server", async function () {
+  var page = openPage({ token: "x".repeat(64), answer: normalAnswers });
+  await settle();
+  page.document.getElementById("fpl-id").value = "abc";
+  page.document.getElementById("import-button").click();
+  await settle();
+  assert.equal(page.calls.length, 1);
+  assert.match(page.document.getElementById("import-status").textContent, /numbers/);
+});
+
+test("adding, removing and ticking things then saving sends the right lists", async function () {
+  var page = openPage({ token: "x".repeat(64), answer: normalAnswers });
+  await settle();
+  var doc = page.document;
+  doc.getElementById("player-input").value = "  Doku  ";
+  doc.getElementById("player-add").click();
+  doc.getElementById("player-input").value = "doku";
+  doc.getElementById("player-add").click();
+  doc.querySelector("#players .chip button").click();
+  var arsenal = Array.from(doc.querySelectorAll("#clubs label")).find(function (l) { return l.textContent.trim() === "Arsenal"; });
+  arsenal.querySelector("input").click();
+  doc.getElementById("club-input").value = "Ajax";
+  doc.getElementById("club-add").click();
+  doc.getElementById("save-button").click();
+  await settle();
+  var saved = page.calls[page.calls.length - 1];
+  assert.equal(saved.action, "save");
+  assert.deepEqual(saved.settings.players, ["Palmer", "Doku"]);
+  assert.deepEqual(saved.settings.clubs.sort(), ["Ajax", "Arsenal", "Barcelona", "Bayern Munich"]);
+  assert.equal(saved.settings.player_clubs.Haaland, undefined);
+  assert.match(doc.getElementById("save-status").textContent, /Saved: 2 players and 4 clubs/);
+});
+
+test("player names are shown as plain text, never as HTML", async function () {
+  var page = openPage({ token: "x".repeat(64), answer: function (action) {
+    if (action === "get") { return { status: 200, data: { username: "<b>x</b>", settings: { players: ["<img src=x onerror=alert(1)>"], clubs: [], player_clubs: {}, fpl_team_id: null }, active: true } }; }
+    return { status: 200, data: {} };
+  } });
+  await settle();
+  assert.equal(page.document.querySelectorAll("#players img").length, 0);
+  assert.equal(page.document.querySelectorAll("#username b").length, 0);
+  assert.match(page.document.querySelector("#players .chip").textContent, /<img/);
+});
+
+test("the test button asks the server to send a test alert", async function () {
+  var page = openPage({ token: "x".repeat(64), answer: normalAnswers });
+  await settle();
+  page.document.getElementById("test-button").click();
+  await settle();
+  assert.equal(page.calls[page.calls.length - 1].action, "test");
+  assert.match(page.document.getElementById("message").textContent, /Sent/);
+});
+
+test("deleting asks first, and only deletes when the person agrees", async function () {
+  var declined = openPage({ token: "x".repeat(64), answer: normalAnswers, confirm: false });
+  await settle();
+  declined.document.getElementById("delete-button").click();
+  await settle();
+  assert.equal(declined.calls.length, 1);
+
+  var agreed = openPage({ token: "x".repeat(64), answer: normalAnswers, confirm: true });
+  await settle();
+  agreed.document.getElementById("delete-button").click();
+  await settle();
+  assert.equal(agreed.calls[agreed.calls.length - 1].action, "delete");
+  assert.equal(visible(agreed, "signed-out"), true);
+  assert.equal(agreed.window.localStorage.getItem("matchday_token"), null);
+});
+
+test("a paused webhook is called out when the page opens", async function () {
+  var page = openPage({ token: "x".repeat(64), answer: function (action) {
+    return { status: 200, data: { username: "Mehrub", settings: SAVED, active: false } };
+  } });
+  await settle();
+  assert.match(page.document.getElementById("message").textContent, /paused/);
+});
+
+test("demo mode shows sample data and never calls the server", async function () {
+  var page = openPage({ query: "?demo=1", answer: normalAnswers });
+  await slowSettle();
+  assert.equal(page.window.localStorage.getItem("matchday_token"), null);
+  assert.equal(page.calls.length, 0);
+  assert.equal(visible(page, "signed-in"), true);
+  assert.ok(page.document.querySelectorAll("#players .chip").length > 5);
+  assert.match(page.document.getElementById("message").textContent, /Demo mode/);
+  page.document.getElementById("save-button").click();
+  await slowSettle();
+  assert.equal(page.calls.length, 0);
+  assert.match(page.document.getElementById("save-status").textContent, /Saved/);
+});

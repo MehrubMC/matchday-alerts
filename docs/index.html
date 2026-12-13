@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Matchday Alerts: lineups and injury news in your Discord</title>
+  <meta name="description" content="Matchday Alerts posts official lineups and injury news for your Fantasy Premier League squad and your clubs in your Discord server.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="./">Matchday Alerts</a>
+      <span class="tagline">Lineups and injury news, in your Discord</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+
+    <div id="message" class="message" role="status" hidden></div>
+
+    <!-- shown when you aren't signed in -->
+    <section id="signed-out">
+      <div class="hero">
+        <h1>Never miss a lineup or an injury again.</h1>
+        <p class="lead">Matchday Alerts watches your Fantasy Premier League squad and the clubs you follow. When the official lineups come out, it posts them in your Discord channel, with your players marked, plus injury news before the FPL deadline.</p>
+        <button id="add-to-discord" class="button primary big" type="button">Add to Discord</button>
+        <p class="small">Discord will ask you to pick a server and a channel. Matchday Alerts only gets permission to post messages there.</p>
+      </div>
+
+      <h2>How it works</h2>
+      <ol class="steps">
+        <li><strong>Add to Discord.</strong> Pick the server and channel where you want alerts.</li>
+        <li><strong>Import your FPL squad.</strong> Type your FPL team ID and your 15 players are added for you.</li>
+        <li><strong>Pick any clubs you follow.</strong> That's it. Alerts arrive on their own, even when you're not online.</li>
+      </ol>
+
+      <h2>What an alert looks like</h2>
+      <div class="discord">
+        <div class="discord-head"><span class="avatar"></span><strong>Matchday Alerts</strong> <span class="badge">APP</span></div>
+        <p class="discord-title"><strong>Lineup Alert: Manchester City vs Liverpool</strong></p>
+<pre>Manchester City (4-2-3-1)
+
+            Haaland*
+  Doku*   Fernandez   Ndiaye
+      Kovacic   Anderson
+Gvardiol   Guehi   Dias   Nunes
+            Donnarumma
+
+Bench: Elias, Cherki, Semenyo, Rulli
+
+* = on your watchlist</pre>
+        <ul>
+          <li>Doku (Manchester City) is STARTING</li>
+          <li>Haaland (Manchester City) is STARTING</li>
+        </ul>
+        <p class="small light">Sample alert.</p>
+      </div>
+
+      <h2>Your data</h2>
+      <ul class="plain">
+        <li><strong>What's stored:</strong> your Discord username and ID, the webhook Discord creates for your channel, your player and club lists, and your FPL team ID if you import a squad.</li>
+        <li><strong>What isn't:</strong> no password, no email, and it can't read any messages. It can only post to the one channel you pick.</li>
+        <li><strong>Delete it any time:</strong> one button removes your data and the webhook.</li>
+      </ul>
+    </section>
+
+    <!-- shown when you are signed in -->
+    <section id="signed-in" hidden>
+      <div class="card">
+        <div class="row between">
+          <div>
+            <h2 class="tight">Hi, <span id="username"></span></h2>
+            <p class="small" id="connected">Alerts go to the Discord channel you picked.</p>
+          </div>
+          <div class="row">
+            <button id="test-button" class="button" type="button">Send a test alert</button>
+            <button id="signout-button" class="button" type="button">Sign out</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="tight">1. Import your FPL squad</h2>
+        <p class="small">Open the FPL website and go to your Points page. The number in the address after <code>/entry/</code> is your team ID.</p>
+        <div class="row">
+          <input id="fpl-id" class="field" type="text" inputmode="numeric" placeholder="FPL team ID, like 123456" autocomplete="off">
+          <button id="import-button" class="button primary" type="button">Import squad</button>
+        </div>
+        <p class="small" id="import-status"></p>
+      </div>
+
+      <div class="card">
+        <h2 class="tight">2. Your players</h2>
+        <p class="small">These are the players you'll get alerts about (starting, on the bench, or left out of the squad). You can also add one by hand, using the surname FPL shows.</p>
+        <div id="players" class="chips"></div>
+        <div class="row">
+          <input id="player-input" class="field" type="text" placeholder="Add a player, like Haaland" maxlength="40" autocomplete="off">
+          <button id="player-add" class="button" type="button">Add</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="tight">3. Clubs you follow</h2>
+        <p class="small">For these you'll get the full starting lineup in formation, with the bench, even when none of your FPL players are in the match.</p>
+        <div id="clubs"></div>
+        <div class="row">
+          <input id="club-input" class="field" type="text" placeholder="Another club, like Bayern Munich" maxlength="40" autocomplete="off">
+          <button id="club-add" class="button" type="button">Add</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <div>
+            <button id="save-button" class="button primary big" type="button">Save</button>
+            <span class="small" id="save-status"></span>
+          </div>
+          <button id="delete-button" class="button danger" type="button">Delete my data</button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="wrap small">
+    Lineups come from ESPN, injury news from the official FPL site, and some club injuries from API-Football. Not affiliated with the Premier League, FPL, ESPN or Discord. A student project.
+  </footer>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -54,9 +54,12 @@ jobs:
           key: sent-${{ github.run_id }}
           restore-keys: sent-
 
-      # the webhook and API key come from the repo's secrets, never from the code
+      # the webhook and keys come from the repo's secrets, never from the code
       - name: Run the pipeline
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          # with these two set, the pipeline runs for everyone who signed up on the site
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: python main.py ${{ github.event.inputs.flags }}

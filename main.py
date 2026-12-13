@@ -20,9 +20,17 @@ Data sources:
   - API-Football (optional free plan): injuries for watched clubs like Barcelona
   - Team-news web pages from watchlist.json, read with BeautifulSoup
 
+Multi-user mode: if SUPABASE_URL and SUPABASE_SERVICE_KEY are set, the people
+who signed up on the website (their players, clubs and Discord webhook) are
+loaded from Supabase and each gets their own alerts. ESPN and FPL are only
+fetched once per run however many people there are. Without those two
+settings it runs for one person using watchlist.json and DISCORD_WEBHOOK_URL.
+
 Usage:
     python main.py                  normal run (what GitHub Actions does)
     python main.py --force          skip the timing windows (good for testing)
+                                    (with subscribers it only prints, never sends)
+    python main.py --subscribers    count the people signed up
     python main.py --squad          print my squad's status table
     python main.py --test-alert     send a test message to Discord
     python main.py --demo           send sample lineup alerts (for presenting)
@@ -66,6 +74,12 @@ LINEUP_MINUTES = 90
 # where the memory of already-sent alerts is kept, and how long to keep it
 SENT_PATH = "state/sent.json"
 KEEP_SENT_SECONDS = 3 * 24 * 60 * 60
+
+# in multi-user mode only the last day of sent alerts is needed to avoid repeats
+DB_SENT_SECONDS = 24 * 60 * 60
+
+# things fetched during one run, so 100 people don't mean 100 requests
+RUN_CACHE = {"pages": {}, "lineups": {}, "injuries": {}, "api_fixtures": {}}
 
 
 def log(text):
@@ -345,15 +359,29 @@ def squad_table(player_clubs):
     return "\n".join(line.rstrip() for line in text.split("\n"))
 
 
+def reset_run_caches():
+    """Empty the per-run caches. Called once at the start of every run."""
+    for name in RUN_CACHE:
+        RUN_CACHE[name] = {}
+
+
 def get_text(url):
-    """GET a web page and return its HTML, or None if the request fails."""
+    """
+    GET a web page and return its HTML, or None if the request fails. The
+    answer is remembered for the rest of the run, so a page that many people
+    follow is only fetched once.
+    """
+    if url in RUN_CACHE["pages"]:
+        return RUN_CACHE["pages"][url]
     try:
         response = requests.get(url, headers=HEADERS, timeout=TIMEOUT_SECONDS)
         response.raise_for_status()
-        return response.text
+        html = response.text
     except requests.exceptions.RequestException as error:
         log("Request failed for " + url + ": " + str(error))
-        return None
+        html = None
+    RUN_CACHE["pages"][url] = html
+    return html
 
 
 def text_words(text):
@@ -495,7 +523,7 @@ def build_deadline_message(gameweek, flags, table_text="", mentions=None):
 
 
 def run_early_injury_check(now, force, fpl_data, player_clubs,
-                           watchlist=None, sent=None):
+                           watchlist=None, sent=None, verbose=True):
     """
     The pre-deadline check. Once the FPL deadline is under 120 minutes away,
     build an alert with my squad's status and any injury news. It goes out
@@ -512,7 +540,9 @@ def run_early_injury_check(now, force, fpl_data, player_clubs,
 
     key = "deadline:" + gameweek
     minutes_left = minutes_until(deadline, now)
-    log(gameweek + " deadline is in " + str(int(minutes_left)) + " minutes.")
+    if verbose:
+        log(gameweek + " deadline is in " + str(int(minutes_left))
+            + " minutes.")
     if not force:
         if key in sent:
             return []
@@ -524,7 +554,8 @@ def run_early_injury_check(now, force, fpl_data, player_clubs,
     if watchlist is not None:
         mentions = scan_news_pages(watchlist, player_clubs)
     if len(flags) == 0 and len(mentions) == 0:
-        log("No injury news on your FPL players.")
+        if verbose:
+            log("No injury news on your FPL players.")
         return []
     message = build_deadline_message(gameweek, flags, squad_table(player_clubs),
                                      mentions)
@@ -580,37 +611,48 @@ def is_relevant_fixture(fixture, watchlist):
     return False
 
 
-def get_todays_fixtures(today_text, watchlist):
+def get_all_fixtures(today_text, leagues):
     """
-    Fetch today's matches for every league in the watchlist. The result is
-    cached for the day so all the runs only call ESPN once.
+    Fetch today's matches for each league. Each league's result is cached for
+    the day, so all the runs only call ESPN once per league. This returns every
+    match, and filter_fixtures picks the ones a given person cares about.
     """
-    path = "cache/fixtures-" + today_text + ".json"
-    if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as file:
-            return json.load(file)
+    fixtures = []
+    for league in leagues:
+        path = "cache/fixtures-" + today_text + "-" + league + ".json"
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as file:
+                fixtures = fixtures + json.load(file)
+            continue
 
-    relevant = []
-    failed = False
-    for league in watchlist["leagues"]:
         # ESPN only accepts ONE date per request, in YYYYMMDD format
         data = get_json(ESPN_URL + "/" + league + "/scoreboard",
                         {"dates": today_text.replace("-", "")})
+        # a failed request isn't cached, so it gets retried on the next run
         if data is None:
-            failed = True
             continue
-        for fixture in parse_scoreboard(data, league):
-            if is_relevant_fixture(fixture, watchlist):
-                relevant.append(fixture)
 
-    # don't cache a partial result, so a failed request gets retried next run
-    if failed:
-        return relevant
+        league_fixtures = parse_scoreboard(data, league)
+        os.makedirs("cache", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(league_fixtures, file)
+        fixtures = fixtures + league_fixtures
+    return fixtures
 
-    os.makedirs("cache", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as file:
-        json.dump(relevant, file)
+
+def filter_fixtures(fixtures, watchlist):
+    """Keep only the matches that matter to this watchlist."""
+    relevant = []
+    for fixture in fixtures:
+        if is_relevant_fixture(fixture, watchlist):
+            relevant.append(fixture)
     return relevant
+
+
+def get_todays_fixtures(today_text, watchlist):
+    """Today's matches that matter to one watchlist (cached for the day)."""
+    return filter_fixtures(get_all_fixtures(today_text, watchlist["leagues"]),
+                           watchlist)
 
 
 def get_place_number(entry):
@@ -661,13 +703,19 @@ def parse_espn_rosters(summary_data):
 def fetch_lineups(fixture):
     """
     Ask ESPN for the lineups of one match. Returns an empty list if the
-    request fails.
+    request fails. The answer is remembered for the rest of the run, so every
+    person following the match shares one request.
     """
+    key = fixture["league"] + ":" + str(fixture["id"])
+    if key in RUN_CACHE["lineups"]:
+        return RUN_CACHE["lineups"][key]
     data = get_json(ESPN_URL + "/" + fixture["league"] + "/summary",
                     {"event": fixture["id"]})
-    if data is None:
-        return []
-    return parse_espn_rosters(data)
+    lineups = []
+    if data is not None:
+        lineups = parse_espn_rosters(data)
+    RUN_CACHE["lineups"][key] = lineups
+    return lineups
 
 
 def api_football_get(path, params):
@@ -693,6 +741,8 @@ def get_api_football_fixtures(today_text):
     Today's matches from API-Football, cached for the day so it only costs one
     request.
     """
+    if today_text in RUN_CACHE["api_fixtures"]:
+        return RUN_CACHE["api_fixtures"][today_text]
     path = "cache/apifootball-fixtures-" + today_text + ".json"
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as file:
@@ -700,6 +750,7 @@ def get_api_football_fixtures(today_text):
 
     items = api_football_get("/fixtures", {"date": today_text})
     if items is None:
+        RUN_CACHE["api_fixtures"][today_text] = []
         return []
 
     fixtures = []
@@ -746,7 +797,8 @@ def is_club_fixture(fixture, watchlist):
 def get_club_injuries(fixture, today_text, watchlist):
     """
     Injuries for a watched club's match from API-Football. Skipped quietly if
-    there's no API key.
+    there's no API key. The match's injuries are fetched once per run and
+    then filtered for each person's clubs.
     """
     if not os.getenv("API_FOOTBALL_KEY"):
         return []
@@ -755,7 +807,10 @@ def get_club_injuries(fixture, today_text, watchlist):
     if fixture_id is None:
         log("Could not find this match in API-Football, skipping injuries.")
         return []
-    items = api_football_get("/injuries", {"fixture": fixture_id})
+    if fixture_id not in RUN_CACHE["injuries"]:
+        RUN_CACHE["injuries"][fixture_id] = api_football_get(
+            "/injuries", {"fixture": fixture_id})
+    items = RUN_CACHE["injuries"][fixture_id]
     if items is None:
         return []
     return filter_club_injuries(items, watchlist)
@@ -1071,17 +1126,11 @@ def run_lineup_check(fixtures, now, watchlist, force, player_clubs=None,
     return alerts
 
 
-def send_discord(message):
+def send_to_webhook(url, message):
     """
-    Post a message to the Discord webhook. With no webhook set it prints the
-    message instead, which is handy for testing.
+    Post a message to a Discord webhook. Returns "ok", "gone" (the webhook was
+    deleted or isn't valid, so stop using it) or "failed" (try again later).
     """
-    url = os.getenv("DISCORD_WEBHOOK_URL")
-    if not url:
-        log("DISCORD_WEBHOOK_URL is not set, printing instead:")
-        print(message)
-        return False
-
     # Discord's limit is 2000 characters, so trim a little early to be safe
     if len(message) > 1900:
         message = message[:1900] + "..."
@@ -1089,15 +1138,185 @@ def send_discord(message):
     try:
         response = requests.post(url, json={"content": message},
                                  timeout=TIMEOUT_SECONDS)
-        # Discord answers 204 No Content when the webhook works
-        if response.status_code in (200, 204):
-            log("Alert sent to Discord.")
-            return True
-        log("Discord said " + str(response.status_code) + ": " + response.text)
-        return False
     except requests.exceptions.RequestException as error:
         log("Could not reach Discord: " + str(error))
+        return "failed"
+
+    # Discord answers 204 No Content when the webhook works
+    if response.status_code in (200, 204):
+        return "ok"
+    log("Discord said " + str(response.status_code) + ": "
+        + response.text[:200])
+    if response.status_code in (401, 404):
+        return "gone"
+    return "failed"
+
+
+def send_discord(message, url=None):
+    """
+    Post a message to a Discord webhook (DISCORD_WEBHOOK_URL unless a url is
+    given). With no webhook it prints the message instead, which is handy for
+    testing. Returns True if it was sent.
+    """
+    if url is None:
+        url = os.getenv("DISCORD_WEBHOOK_URL")
+    if not url:
+        log("DISCORD_WEBHOOK_URL is not set, printing instead:")
+        print(message)
         return False
+    result = send_to_webhook(url, message)
+    if result == "ok":
+        log("Alert sent to Discord.")
+    return result == "ok"
+
+
+def supabase_enabled():
+    """True if the Supabase settings are there, which turns on multi-user mode."""
+    return bool(os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_KEY"))
+
+
+def supabase_request(method, path, params=None, body=None, prefer=None):
+    """
+    Call Supabase's REST API with the service key (this key can read everyone's
+    webhook, so it only ever lives in GitHub secrets). Returns the JSON, an
+    empty list when there's no body, or None if the request failed.
+    """
+    key = os.getenv("SUPABASE_SERVICE_KEY")
+    headers = {"apikey": key, "Content-Type": "application/json"}
+    # the older service_role key is a JWT and also goes in Authorization,
+    # but the newer sb_secret_... keys must only be sent as the apikey
+    if not key.startswith("sb_"):
+        headers["Authorization"] = "Bearer " + key
+    if prefer:
+        headers["Prefer"] = prefer
+    url = os.getenv("SUPABASE_URL").rstrip("/") + "/rest/v1/" + path
+    try:
+        response = requests.request(method, url, headers=headers,
+                                    params=params, json=body,
+                                    timeout=TIMEOUT_SECONDS)
+        response.raise_for_status()
+    except requests.exceptions.RequestException as error:
+        log("Supabase request failed for " + path + ": " + str(error))
+        return None
+    if response.text.strip() == "":
+        return []
+    try:
+        return response.json()
+    except ValueError:
+        return []
+
+
+def supabase_get_all(path, params):
+    """
+    Read every row of a query. Supabase returns at most 1000 rows at a time,
+    so keep asking for the next page until a page comes back short.
+    """
+    rows = []
+    offset = 0
+    while True:
+        page_params = dict(params)
+        page_params["limit"] = "1000"
+        page_params["offset"] = str(offset)
+        page = supabase_request("GET", path, page_params)
+        if page is None:
+            return None
+        rows = rows + page
+        if len(page) < 1000:
+            return rows
+        offset = offset + 1000
+
+
+def build_user_watchlist(settings, config):
+    """
+    Turn one person's saved settings (players, clubs, club hints) into the same
+    kind of watchlist the rest of the code already understands. The leagues,
+    the Premier League setting and the news pages are shared by everyone and
+    come from watchlist.json.
+    """
+    clubs = []
+    for name in settings.get("clubs", []):
+        clubs.append({"name": name})
+    return {
+        "clubs": clubs,
+        "leagues": config["leagues"],
+        "player_league": config["player_league"],
+        "players": settings.get("players", []),
+        "player_clubs": settings.get("player_clubs", {}),
+        "news_pages": config.get("news_pages", []),
+    }
+
+
+def load_subscribers(config):
+    """
+    Everyone who signed up on the website and is still active, as a list of
+    dicts with an id, a Discord webhook and a watchlist. People who haven't
+    picked any players or clubs yet are skipped. Returns None if Supabase
+    couldn't be reached.
+    """
+    rows = supabase_get_all("subscribers", {
+        "active": "eq.true", "select": "id,webhook_url,settings",
+        "order": "id.asc"})
+    if rows is None:
+        return None
+    users = []
+    for row in rows:
+        settings = row.get("settings") or {}
+        if len(settings.get("players", [])) == 0 and \
+                len(settings.get("clubs", [])) == 0:
+            continue
+        users.append({"id": row["id"], "webhook_url": row["webhook_url"],
+                      "watchlist": build_user_watchlist(settings, config)})
+    return users
+
+
+def parse_db_time(text, fallback):
+    """Turn a Supabase timestamp into a UTC timestamp number."""
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except (ValueError, AttributeError):
+        return fallback
+
+
+def load_sent_from_db(now):
+    """
+    Which alerts were already sent in the last day, as a dict of subscriber id
+    to a dict of key to time. Returns an empty dict if it can't be read (a
+    repeat alert is better than a missing one).
+    """
+    cutoff = datetime.fromtimestamp(now.timestamp() - DB_SENT_SECONDS,
+                                    timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = supabase_get_all("sent_alerts", {
+        "select": "subscriber_id,key,sent_at", "sent_at": "gte." + cutoff,
+        "order": "subscriber_id.asc,key.asc"})
+    sent_by_user = {}
+    if rows is None:
+        return sent_by_user
+    for row in rows:
+        user_sent = sent_by_user.setdefault(row["subscriber_id"], {})
+        user_sent[row["key"]] = parse_db_time(row["sent_at"], now.timestamp())
+    return sent_by_user
+
+
+def save_sent_to_db(rows):
+    """Remember newly sent alerts. Rows that already exist are ignored."""
+    if len(rows) == 0:
+        return
+    supabase_request("POST", "sent_alerts", {"on_conflict": "subscriber_id,key"},
+                     rows, "resolution=ignore-duplicates,return=minimal")
+
+
+def prune_sent_in_db(now):
+    """Delete sent-alert rows older than a week so the table stays small."""
+    cutoff = datetime.fromtimestamp(now.timestamp() - 7 * 24 * 60 * 60,
+                                    timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    supabase_request("DELETE", "sent_alerts", {"sent_at": "lt." + cutoff},
+                     None, "return=minimal")
+
+
+def deactivate_subscriber(subscriber_id):
+    """Stop sending to a person whose webhook no longer exists."""
+    supabase_request("PATCH", "subscribers", {"id": "eq." + subscriber_id},
+                     {"active": False}, "return=minimal")
 
 
 def send_demo_alerts(watchlist):
@@ -1134,10 +1353,77 @@ def send_demo_deadline_alert(watchlist):
     send_discord("**[DEMO - sample data]**\n" + message)
 
 
+def process_user(user, now, today_text, force, fpl_data, all_fixtures, sent,
+                 verbose=True):
+    """
+    Run both checks for one person: the pre-deadline alert, then the lineup
+    alerts for their matches. Returns a list of (key, message) pairs.
+    """
+    watchlist = user["watchlist"]
+    player_clubs = []
+    alerts = []
+    if fpl_data is not None:
+        player_clubs = pick_player_clubs(fpl_data, watchlist)
+        alerts = alerts + run_early_injury_check(
+            now, force, fpl_data, player_clubs, watchlist, sent, verbose)
+
+    fixtures = filter_fixtures(all_fixtures, watchlist)
+    alerts = alerts + run_lineup_check(fixtures, now, watchlist, force,
+                                       player_clubs, today_text, sent)
+    return alerts
+
+
+def deliver_alerts(user, alerts, dry_run=False):
+    """
+    Send one person's alerts to their webhook. Returns a dict with "handled"
+    (keys to remember: sent, or nothing to send), "sent" (how many messages
+    went out) and "gone" (True if their webhook doesn't exist any more).
+    """
+    result = {"handled": [], "sent": 0, "gone": False}
+    for key, message in alerts:
+        if message == "":
+            result["handled"].append(key)
+            continue
+        if dry_run:
+            print("--- dry run, would send to " + str(user["id"]) + " ---")
+            print(message)
+            continue
+        if not user["webhook_url"]:
+            log("DISCORD_WEBHOOK_URL is not set, printing instead:")
+            print(message)
+            continue
+        outcome = send_to_webhook(user["webhook_url"], message)
+        if outcome == "ok":
+            log("Alert sent to Discord.")
+            result["handled"].append(key)
+            result["sent"] = result["sent"] + 1
+        elif outcome == "gone":
+            result["gone"] = True
+            return result
+    return result
+
+
+def show_subscribers(config):
+    """Print how many people are signed up (never their webhooks)."""
+    if not supabase_enabled():
+        print("Supabase isn't set up, so this is running for one person.")
+        return
+    users = load_subscribers(config)
+    if users is None:
+        print("Could not load subscribers.")
+        return
+    print(str(len(users)) + " active subscribers with something to watch.")
+    for user in users:
+        wl = user["watchlist"]
+        print("- " + str(len(wl["players"])) + " players, "
+              + str(len(wl["clubs"])) + " clubs")
+
+
 def main():
     """
     Entry point. Handles the command line options, then runs the pre-deadline
-    and lineup checks and sends whatever alerts come out.
+    and lineup checks for everyone (one person, or all the website sign-ups)
+    and sends whatever alerts come out.
     """
     load_dotenv()
     arguments = sys.argv[1:]
@@ -1155,6 +1441,10 @@ def main():
 
     if "--demo-deadline" in arguments:
         send_demo_deadline_alert(watchlist)
+        return
+
+    if "--subscribers" in arguments:
+        show_subscribers(watchlist)
         return
 
     if "--squad" in arguments:
@@ -1177,39 +1467,63 @@ def main():
         today_text = date_option
         log("Replaying fixtures for " + today_text)
 
-    # what has already been sent, so nothing goes out twice
-    sent = {}
-    if not force:
-        sent = load_sent()
+    reset_run_caches()
 
-    alerts = []
+    # who to run for, and what has already been sent to each of them
+    multi = supabase_enabled()
+    dry_run = False
+    sent_by_user = {}
+    if multi:
+        users = load_subscribers(watchlist)
+        if users is None:
+            log("Could not load the subscribers, so nothing was checked.")
+            return
+        log(str(len(users)) + " subscribers.")
+        if force:
+            # --force would otherwise message every subscriber
+            dry_run = True
+            log("--force with subscribers only prints, it never sends.")
+        else:
+            sent_by_user = load_sent_from_db(now)
+    else:
+        users = [{"id": "local", "watchlist": watchlist,
+                  "webhook_url": os.getenv("DISCORD_WEBHOOK_URL", "")}]
+        if not force:
+            sent_by_user = {"local": load_sent()}
 
-    player_clubs = []
     # FPL data: which club each player is at, plus injury news
     fpl_data = get_json(FPL_URL + "/bootstrap-static/")
-    if fpl_data is not None:
-        player_clubs = pick_player_clubs(fpl_data, watchlist)
-        alerts = alerts + run_early_injury_check(now, force, fpl_data,
-                                                 player_clubs, watchlist, sent)
 
-    # ESPN data: today's fixtures, then lineups for the ones coming up
-    fixtures = get_todays_fixtures(today_text, watchlist)
-    if len(fixtures) == 0:
+    # ESPN data: today's fixtures for every league anyone follows
+    all_fixtures = get_all_fixtures(today_text, watchlist["leagues"])
+    if len(all_fixtures) == 0:
         log("No relevant fixtures today.")
-    alerts = alerts + run_lineup_check(fixtures, now, watchlist, force,
-                                       player_clubs, today_text, sent)
 
-    if len(alerts) == 0:
-        log("Nothing to send this run.")
-    for key, message in alerts:
-        delivered = True
-        if message != "":
-            delivered = send_discord(message)
+    total_sent = 0
+    new_rows = []
+    for index, user in enumerate(users):
+        sent = sent_by_user.setdefault(user["id"], {})
+        alerts = process_user(user, now, today_text, force, fpl_data,
+                              all_fixtures, sent, index == 0)
+        result = deliver_alerts(user, alerts, dry_run)
+        total_sent = total_sent + result["sent"]
         # only remember it if it really went out (or there was nothing to send)
-        if delivered and not force:
-            sent[key] = now.timestamp()
+        if not force:
+            for key in result["handled"]:
+                sent[key] = now.timestamp()
+                new_rows.append({"subscriber_id": user["id"], "key": key})
+        if result["gone"] and multi and not dry_run:
+            log("A webhook no longer exists, so that subscriber is paused.")
+            deactivate_subscriber(user["id"])
+
+    if total_sent == 0:
+        log("Nothing to send this run.")
     if not force:
-        save_sent(sent, now)
+        if multi:
+            save_sent_to_db(new_rows)
+            prune_sent_in_db(now)
+        else:
+            save_sent(sent_by_user["local"], now)
 
     log("Done.")
 

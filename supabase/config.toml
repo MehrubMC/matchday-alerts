@@ -1,0 +1,7 @@
+# Minimal Supabase CLI settings for deploying the function.
+project_id = "matchday-alerts"
+
+# The function checks the person's own edit token, not a Supabase login,
+# so the built-in JWT check is switched off for it.
+[functions.api]
+verify_jwt = false
