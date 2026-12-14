@@ -5,14 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Matchday Alerts: lineups and injury news in your Discord</title>
   <meta name="description" content="Matchday Alerts posts official lineups and injury news for your Fantasy Premier League squad and your clubs in your Discord server.">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261213-2">
 </head>
 <body>
 
   <header class="top">
     <div class="wrap">
-      <a class="brand" href="./">Matchday Alerts</a>
-      <span class="tagline">Lineups and injury news, in your Discord</span>
+      <a class="brand" href="./">
+        <svg width="34" height="26" viewBox="0 0 34 26" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <rect x="1" y="1" width="32" height="24" rx="3"/><path d="M17 1v24M1 8h5v10H1M33 8h-5v10h5"/><circle cx="17" cy="13" r="4"/>
+        </svg>
+        <span>Matchday Alerts</span>
+      </a>
+      <nav id="landing-nav" aria-label="On this page">
+        <a href="#how">How it works</a>
+        <a href="#data">Your data</a>
+      </nav>
     </div>
   </header>
 
@@ -23,47 +31,36 @@
     <!-- shown when you aren't signed in -->
     <section id="signed-out">
       <div class="hero">
-        <h1>Never miss a lineup or an injury again.</h1>
-        <p class="lead">Matchday Alerts watches your Fantasy Premier League squad and the clubs you follow. When the official lineups come out, it posts them in your Discord channel, with your players marked, plus injury news before the FPL deadline.</p>
-        <button id="add-to-discord" class="button primary big" type="button">Add to Discord</button>
-        <p class="small">Discord will ask you to pick a server and a channel. Matchday Alerts only gets permission to post messages there.</p>
+        <div class="intro">
+          <h1>Matchday alerts, straight to Discord.</h1>
+          <p class="lead">Get starting lineups for your clubs, see which of your players made the team, and catch injury news before the FPL deadline.</p>
+          <button id="add-to-discord" class="button primary big" type="button">Add to Discord <span aria-hidden="true">→</span></button>
+          <p class="small">You choose the server and channel. Matchday Alerts can post there, but can’t read your messages.</p>
+        </div>
+        <figure class="discord">
+          <a href="example-alert.png" target="_blank" rel="noopener">
+            <img src="example-alert.png" width="1046" height="710" alt="Discord demo with both lineups for Manchester City vs Liverpool. Doku starts, Isak is on the bench and Haaland is out of the squad. The alert also includes Doku’s injury update.">
+            <span>View full-size alert <span aria-hidden="true">↗</span></span>
+          </a>
+        </figure>
       </div>
 
-      <h2>How it works</h2>
-      <ol class="steps">
-        <li><strong>Add to Discord.</strong> Pick the server and channel where you want alerts.</li>
-        <li><strong>Import your FPL squad.</strong> Type your FPL team ID and your 15 players are added for you.</li>
-        <li><strong>Pick any clubs you follow.</strong> That's it. Alerts arrive on their own, even when you're not online.</li>
-      </ol>
+      <section class="info" id="how">
+        <h2>How it works</h2>
+        <ol class="steps">
+          <li><strong>Connect Discord</strong> <p>Choose the server and channel where you want your alerts.</p></li>
+          <li><strong>Choose your players</strong> <p>Import your squad with your FPL team ID or search for players by name.</p></li>
+          <li><strong>Follow your clubs</strong> <p>Pick your clubs and press Save. Lineups arrive automatically, even when you’re offline.</p></li>
+        </ol>
+      </section>
 
-      <h2>What an alert looks like</h2>
-      <div class="discord">
-        <div class="discord-head"><span class="avatar"></span><strong>Matchday Alerts</strong> <span class="badge">APP</span></div>
-        <p class="discord-title"><strong>Lineup Alert: Manchester City vs Liverpool</strong></p>
-<pre>Manchester City (4-2-3-1)
-
-            Haaland*
-  Doku*   Fernandez   Ndiaye
-      Kovacic   Anderson
-Gvardiol   Guehi   Dias   Nunes
-            Donnarumma
-
-Bench: Elias, Cherki, Semenyo, Rulli
-
-* = on your watchlist</pre>
-        <ul>
-          <li>Doku (Manchester City) is STARTING</li>
-          <li>Haaland (Manchester City) is STARTING</li>
-        </ul>
-        <p class="small light">Sample alert.</p>
-      </div>
-
-      <h2>Your data</h2>
-      <ul class="plain">
-        <li><strong>What's stored:</strong> your Discord username and ID, the webhook Discord creates for your channel, your player and club lists, and your FPL team ID if you import a squad.</li>
-        <li><strong>What isn't:</strong> no password, no email, and it can't read any messages. It can only post to the one channel you pick.</li>
-        <li><strong>Delete it any time:</strong> one button removes your data and the webhook.</li>
-      </ul>
+      <section class="info" id="data">
+        <h2>Your data</h2>
+        <div>
+          <p>We store your Discord username and ID, the webhook that posts to your channel, your watchlist and your FPL team ID if you import a squad. We don’t collect your password or email.</p>
+          <p>Choose <strong>Delete my data</strong> in your settings to remove your account and disconnect the webhook.</p>
+        </div>
+      </section>
     </section>
 
     <!-- shown when you are signed in -->
@@ -129,7 +126,8 @@ Bench: Elias, Cherki, Semenyo, Rulli
   </main>
 
   <footer class="wrap small">
-    Lineups come from ESPN, injury news from the official FPL site, and some club injuries from API-Football. Not affiliated with the Premier League, FPL, ESPN or Discord. A student project.
+    <p>Lineups from ESPN. Injury news from Fantasy Premier League and API-Football.</p>
+    <p>Independent student project. No affiliation with the Premier League, FPL, ESPN or Discord.</p>
   </footer>
 
   <script src="config.js"></script>

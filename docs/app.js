@@ -205,6 +205,7 @@ function setText(id, text) {
 }
 
 function showSignedIn(isSignedIn) {
+  $("landing-nav").hidden = isSignedIn;
   $("signed-in").hidden = !isSignedIn;
   $("signed-out").hidden = isSignedIn;
 }
