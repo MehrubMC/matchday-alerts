@@ -313,6 +313,19 @@ async function getBootstrap() {
   return data;
 }
 
+async function listPlayers(body) {
+  await getSubscriber(body.token);
+  var boot = await getBootstrap();
+  var clubs = new Map(boot.teams.map(team => [team.id, team.name]));
+  return reply(200, {
+    players: boot.elements.map(player => ({
+      name: player.web_name,
+      full: [player.first_name, player.second_name].filter(Boolean).join(" "),
+      club: clubs.get(player.team) || ""
+    }))
+  });
+}
+
 async function importFpl(body) {
   await getSubscriber(body.token);
 
@@ -431,6 +444,7 @@ async function handler(request) {
     if (body.action === "login") { return await login(body); }
     if (body.action === "get") { return await getSettings(body); }
     if (body.action === "save") { return await saveSettings(body); }
+    if (body.action === "players") { return await listPlayers(body); }
     if (body.action === "import_fpl") { return await importFpl(body); }
     if (body.action === "test") { return await sendTest(body); }
     if (body.action === "delete") { return await deleteAccount(body); }

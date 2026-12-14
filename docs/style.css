@@ -1,3 +1,37 @@
+#player-results, #club-results {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.player-result {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 8px;
+  border: 0;
+  border-bottom: 1px solid #d9d7bf;
+  background: white;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.player-result:hover, .player-result:focus-visible {
+  background: #e5f2ef;
+}
+
+.player-result small {
+  color: #386861;
+  text-align: right;
+}
+
+.player-result:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
 /* Matchday Alerts website. Dark blue, tan and green, like the project slides. */
 
 * {

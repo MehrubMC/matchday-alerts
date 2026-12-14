@@ -106,7 +106,7 @@ globalThis.fetch = async function (input, init) {
     return json({
       teams: [{ id: 10, name: "Man City" }, { id: 20, name: "Chelsea" }],
       elements: [
-        { id: 1, web_name: "Haaland", team: 10 },
+        { id: 1, web_name: "Haaland", first_name: "Erling", second_name: "Haaland", team: 10 },
         { id: 2, web_name: "Palmer", team: 20 },
         { id: 3, web_name: "Doku", team: 10 }
       ]
@@ -241,6 +241,15 @@ test("save rejects missing settings and a bad team id becomes null", async funct
   assert.equal(none.status, 400);
   var odd = await call({ action: "save", token: token, settings: { players: [], clubs: [], fpl_team_id: "abc" } });
   assert.equal(odd.data.settings.fpl_team_id, null);
+});
+
+test("signed-in users can search all players without a team ID", async function () {
+  resetWorld();
+  assert.equal((await call({ action: "players" })).status, 401);
+  var result = await call({ action: "players", token: await signIn() });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.players.length, 3);
+  assert.deepEqual(result.data.players[0], { name: "Haaland", full: "Erling Haaland", club: "Man City" });
 });
 
 test("importing an FPL team returns the players with their clubs", async function () {

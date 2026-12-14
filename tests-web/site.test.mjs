@@ -49,13 +49,13 @@ function openPage(options) {
     return Promise.resolve({
       ok: result.status >= 200 && result.status < 300,
       status: result.status,
-      json: function () { return Promise.resolve(result.data); }
+      json: function () { return Promise.resolve(structuredClone(result.data)); }
     });
   };
   if (options.token) { window.localStorage.setItem("matchday_token", options.token); }
   if (options.state) { window.sessionStorage.setItem("matchday_state", options.state); }
-  var config = options.clientId === undefined ? configJs : configJs.replace("YOUR_DISCORD_CLIENT_ID", options.clientId);
-  window.eval(config);
+  window.eval(configJs);
+  window.CONFIG.DISCORD_CLIENT_ID = options.clientId || "YOUR_DISCORD_CLIENT_ID";
   window.eval(appJs);
   return { window: window, document: window.document, calls: calls };
 }
@@ -197,6 +197,71 @@ test("a team ID that isn't a number is caught before asking the server", async f
   assert.match(page.document.getElementById("import-status").textContent, /numbers/);
 });
 
+test("search builds a watchlist without an FPL import", async function () {
+  var page = openPage({ token: "x".repeat(64), answer(action, body) {
+    if (action === "players") return { status: 200, data: { players: [
+      { name: "Doku", full: "Jérémy Doku", club: "Man City" },
+      { name: "Saka", full: "Bukayo Saka", club: "Arsenal" }
+    ] } };
+    return normalAnswers(action, body);
+  } });
+  await settle();
+  var doc = page.document;
+  var input = doc.getElementById("player-input");
+  for (var term of ["jeremy", "Arsenal", "saka"]) {
+    input.value = term;
+    input.dispatchEvent(new page.window.Event("input"));
+    await tick();
+    assert.equal(doc.querySelectorAll(".player-result").length, 1);
+    doc.querySelector(".player-result").click();
+    assert.equal(input.value, "");
+  }
+  doc.getElementById("save-button").click();
+  await settle();
+  var saved = page.calls.at(-1).settings;
+  assert.deepEqual(saved.players, ["Haaland", "Palmer", "Doku", "Saka"]);
+  assert.equal(saved.player_clubs.Saka, "Arsenal");
+  assert.equal(saved.player_clubs.Doku, "Man City");
+  assert.equal(page.calls.filter(c => c.action === "players").length, 1);
+});
+
+test("club search covers all ten leagues and saves fixture names once", async function () {
+  var page = openPage({ token: "x".repeat(64), answer: normalAnswers });
+  await settle();
+  var doc = page.document;
+  var input = doc.getElementById("club-input");
+  function search(term) {
+    input.value = term;
+    input.dispatchEvent(new page.window.Event("input"));
+    return Array.from(doc.querySelectorAll("#club-results button"));
+  }
+  var cases = [
+    ["Man Utd", "Manchester United", "Premier League"],
+    ["atletico", "Atlético Madrid", "La Liga"],
+    ["BVB", "Borussia Dortmund", "Bundesliga"],
+    ["Inter Milan", "Internazionale", "Serie A"],
+    ["PSG", "Paris Saint-Germain", "Ligue 1"],
+    ["Al-Nassr", "Al Nassr", "Saudi Pro League"],
+    ["Miami", "Inter Miami CF", "MLS"],
+    ["sporting lisbon", "Sporting CP", "Primeira Liga"],
+    ["PSV", "PSV Eindhoven", "Eredivisie"],
+    ["Fenerbahçe", "Fenerbahce", "Süper Lig"]
+  ];
+  assert.equal(search("MLS").length, 30);
+  assert.equal(search("dutch").length, 18);
+  assert.equal(search("not a real club").length, 0);
+  for (var [term, name, league] of cases) {
+    var button = search(term).find(b => b.firstChild.textContent === name);
+    assert.equal(button.querySelector("small").textContent, league);
+    button.click();
+    assert.equal(input.value, "");
+    assert.ok(search(term).find(b => b.firstChild.textContent === name).disabled);
+  }
+  doc.getElementById("save-button").click();
+  await settle();
+  assert.deepEqual(page.calls.at(-1).settings.clubs, SAVED.clubs.concat(cases.map(c => c[1])));
+});
+
 test("adding, removing and ticking things then saving sends the right lists", async function () {
   var page = openPage({ token: "x".repeat(64), answer: normalAnswers });
   await settle();
@@ -215,7 +280,7 @@ test("adding, removing and ticking things then saving sends the right lists", as
   var saved = page.calls[page.calls.length - 1];
   assert.equal(saved.action, "save");
   assert.deepEqual(saved.settings.players, ["Palmer", "Doku"]);
-  assert.deepEqual(saved.settings.clubs.sort(), ["Ajax", "Arsenal", "Barcelona", "Bayern Munich"]);
+  assert.deepEqual(saved.settings.clubs.sort(), ["Ajax Amsterdam", "Arsenal", "Barcelona", "Bayern Munich"]);
   assert.equal(saved.settings.player_clubs.Haaland, undefined);
   assert.match(doc.getElementById("save-status").textContent, /Saved: 2 players and 4 clubs/);
 });

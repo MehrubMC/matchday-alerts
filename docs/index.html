@@ -93,22 +93,26 @@ Bench: Elias, Cherki, Semenyo, Rulli
 
       <div class="card">
         <h2 class="tight">2. Your players</h2>
-        <p class="small">These are the players you'll get alerts about (starting, on the bench, or left out of the squad). You can also add one by hand, using the surname FPL shows.</p>
+        <p class="small">Search by name or club and select a player to add them. You can build your whole squad here without an FPL team ID. Press Save when you're done.</p>
         <div id="players" class="chips"></div>
         <div class="row">
-          <input id="player-input" class="field" type="text" placeholder="Add a player, like Haaland" maxlength="40" autocomplete="off">
+          <input id="player-input" class="field" type="search" aria-label="Search Premier League players by name or club" placeholder="Search players or clubs" maxlength="40" autocomplete="off">
           <button id="player-add" class="button" type="button">Add</button>
         </div>
+        <div id="player-status" class="small" role="status"></div>
+        <div id="player-results"></div>
       </div>
 
       <div class="card">
         <h2 class="tight">3. Clubs you follow</h2>
         <p class="small">For these you'll get the full starting lineup in formation, with the bench, even when none of your FPL players are in the match.</p>
-        <div id="clubs"></div>
         <div class="row">
-          <input id="club-input" class="field" type="text" placeholder="Another club, like Bayern Munich" maxlength="40" autocomplete="off">
+          <input id="club-input" class="field" type="search" aria-label="Search by club, league or country" placeholder="Search by club, league or country" maxlength="40" autocomplete="off">
           <button id="club-add" class="button" type="button">Add</button>
         </div>
+        <div id="club-status" class="small" role="status"></div>
+        <div id="club-results"></div>
+        <div id="clubs"></div>
       </div>
 
       <div class="card">

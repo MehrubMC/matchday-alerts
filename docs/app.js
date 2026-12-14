@@ -16,18 +16,87 @@ var settings = { players: [], clubs: [], player_clubs: {}, fpl_team_id: null };
 
 var CLUB_GROUPS = [
   {
-    title: "Premier League",
-    clubs: ["Arsenal", "Aston Villa", "Bournemouth", "Brentford", "Brighton",
-      "Chelsea", "Coventry City", "Crystal Palace", "Everton", "Fulham",
-      "Hull City", "Ipswich Town", "Leeds United", "Liverpool",
-      "Manchester City", "Manchester United", "Newcastle United",
-      "Nottingham Forest", "Sunderland", "Tottenham Hotspur"]
+    title: "Premier League", country: "England EPL English",
+    clubs: ["AFC Bournemouth", "Arsenal", "Aston Villa", "Brentford",
+      "Brighton & Hove Albion", "Chelsea", "Coventry City", "Crystal Palace",
+      "Everton", "Fulham", "Hull City", "Ipswich Town",
+      "Leeds United", "Liverpool", "Manchester City", "Manchester United",
+      "Newcastle United", "Nottingham Forest", "Sunderland", "Tottenham Hotspur"]
   },
   {
-    title: "Europe",
-    clubs: ["Barcelona", "Real Madrid", "Atletico Madrid", "Bayern Munich",
-      "Borussia Dortmund", "Paris Saint-Germain", "Inter Milan", "AC Milan",
-      "Juventus", "Napoli"]
+    title: "La Liga", country: "Spain Spanish LaLiga",
+    clubs: ["Alavés", "Athletic Club", "Atlético Madrid", "Barcelona",
+      "Celta Vigo", "Deportivo", "Elche", "Espanyol",
+      "Getafe", "Levante", "Málaga", "Osasuna",
+      "Racing Santander", "Rayo Vallecano", "Real Betis", "Real Madrid",
+      "Real Sociedad", "Sevilla", "Valencia", "Villarreal"]
+  },
+  {
+    title: "Bundesliga", country: "Germany German",
+    clubs: ["1. FC Union Berlin", "Bayer Leverkusen", "Bayern Munich", "Borussia Dortmund",
+      "Borussia Mönchengladbach", "Eintracht Frankfurt", "FC Augsburg", "FC Cologne",
+      "Hamburg SV", "Mainz", "RB Leipzig", "SC Freiburg",
+      "SC Paderborn 07", "SV Elversberg", "Schalke 04", "TSG Hoffenheim",
+      "VfB Stuttgart", "Werder Bremen"]
+  },
+  {
+    title: "Serie A", country: "Italy Italian",
+    clubs: ["AC Milan", "AS Roma", "Atalanta", "Bologna",
+      "Cagliari", "Como", "Fiorentina", "Frosinone",
+      "Genoa", "Internazionale", "Juventus", "Lazio",
+      "Lecce", "Monza", "Napoli", "Parma",
+      "Sassuolo", "Torino", "Udinese", "Venezia"]
+  },
+  {
+    title: "Ligue 1", country: "France French",
+    clubs: ["AJ Auxerre", "AS Monaco", "Angers", "Brest",
+      "Le Havre AC", "Le Mans", "Lens", "Lille",
+      "Lorient", "Lyon", "Marseille", "Nice",
+      "Paris FC", "Paris Saint-Germain", "Stade Rennais", "Strasbourg",
+      "Toulouse", "Troyes"]
+  },
+  {
+    title: "Saudi Pro League", country: "Saudi Arabia",
+    clubs: ["Abha", "Al Ahli", "Al Diriyah", "Al Ettifaq",
+      "Al Faisaly", "Al Fateh", "Al Fayha", "Al Hazem",
+      "Al Hilal", "Al Ittihad", "Al Khaleej", "Al Kholood",
+      "Al Nassr", "Al Qadsiah", "Al Riyadh", "Al Shabab",
+      "Al Taawoun", "Neom SC"]
+  },
+  {
+    title: "MLS", country: "Major League Soccer USA Canada",
+    clubs: ["Atlanta United FC", "Austin FC", "CF Montréal", "Charlotte FC",
+      "Chicago Fire FC", "Colorado Rapids", "Columbus Crew", "D.C. United",
+      "FC Cincinnati", "FC Dallas", "Houston Dynamo FC", "Inter Miami CF",
+      "LA Galaxy", "LAFC", "Minnesota United FC", "Nashville SC",
+      "New England Revolution", "New York City FC", "Orlando City SC", "Philadelphia Union",
+      "Portland Timbers", "Real Salt Lake", "Red Bull New York", "San Diego FC",
+      "San Jose Earthquakes", "Seattle Sounders FC", "Sporting Kansas City", "St. Louis CITY SC",
+      "Toronto FC", "Vancouver Whitecaps"]
+  },
+  {
+    title: "Primeira Liga", country: "Portugal Portuguese Liga Portugal",
+    clubs: ["Académico de Viseu", "Alverca", "Arouca", "Benfica",
+      "Braga", "C.D. Nacional", "Casa Pia", "Estoril",
+      "Estrela", "FC Famalicao", "FC Porto", "Gil Vicente",
+      "Maritimo", "Moreirense", "Rio Ave", "Santa Clara",
+      "Sporting CP", "Vitória de Guimaraes"]
+  },
+  {
+    title: "Eredivisie", country: "Netherlands Dutch",
+    clubs: ["ADO Den Haag", "AZ Alkmaar", "Ajax Amsterdam", "Excelsior",
+      "FC Groningen", "FC Twente", "FC Utrecht", "Feyenoord Rotterdam",
+      "Fortuna Sittard", "Go Ahead Eagles", "Heerenveen", "NEC Nijmegen",
+      "PEC Zwolle", "PSV Eindhoven", "SC Cambuur", "Sparta Rotterdam",
+      "Telstar", "Willem II"]
+  },
+  {
+    title: "Süper Lig", country: "Turkey Turkish Türkiye",
+    clubs: ["Alanyaspor", "Amed SFK", "Besiktas", "Caykur Rizespor",
+      "Erzurum BB", "Eyupspor", "Fenerbahce", "Galatasaray",
+      "Gaziantep FK", "Genclerbirligi", "Goztepe", "Istanbul Basaksehir",
+      "Kasimpasa", "Kocaelispor", "Konyaspor", "Samsunspor",
+      "Trabzonspor", "Çorum FK"]
   }
 ];
 
@@ -165,7 +234,7 @@ function demoApi(action, extra) {
   };
   return new Promise(function (resolve) {
     window.setTimeout(function () {
-      resolve(answers[action]);
+      resolve(action === "players" ? answers.import_fpl : answers[action]);
     }, 250);
   });
 }
@@ -301,6 +370,11 @@ function hasClub(name) {
 }
 
 function toggleClub(name, isOn) {
+  if (isOn && settings.clubs.length >= 25 && !hasClub(name)) {
+    renderClubs();
+    setText("club-status", "You can follow up to 25 clubs. Remove one to add another.");
+    return;
+  }
   var kept = [];
   for (var i = 0; i < settings.clubs.length; i++) {
     if (settings.clubs[i] !== name) {
@@ -330,21 +404,21 @@ function makeCheckbox(name) {
 function renderClubs() {
   var holder = $("clubs");
   clearElement(holder);
-  var listed = {};
-  CLUB_GROUPS.forEach(function (group) {
-    holder.appendChild(makeElement("h3", "group-title", group.title));
-    var grid = makeElement("div", "checks");
-    group.clubs.forEach(function (name) {
-      listed[name] = true;
-      grid.appendChild(makeCheckbox(name));
-    });
-    holder.appendChild(grid);
+  var group = CLUB_GROUPS[0];
+  holder.appendChild(makeElement("h3", "group-title", group.title));
+  var grid = makeElement("div", "checks");
+  var listed = new Set();
+  group.clubs.forEach(function (name) {
+    var club = clubDirectory.find(entry => entry.name === name);
+    var saved = settings.clubs.find(value => club.names.includes(clubKey(value)));
+    listed.add(saved || name);
+    grid.appendChild(makeCheckbox(saved || name));
   });
+  holder.appendChild(grid);
 
-  // clubs the person typed in themselves
   var others = [];
   settings.clubs.forEach(function (name) {
-    if (!listed[name]) {
+    if (!listed.has(name)) {
       others.push(name);
     }
   });
@@ -356,45 +430,170 @@ function renderClubs() {
     });
     holder.appendChild(grid2);
   }
+  searchClubs();
 }
 
 
 // ---------- buttons ----------
 
+var roster = null;
+var loadingPlayers = false;
+
+function searchKey(value) {
+  return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "")
+    .replace(/ø/g, "o").replace(/ł/g, "l").replace(/[.'’\-]/g, "").trim();
+}
+
+function searchPlayers() {
+  var query = searchKey($("player-input").value);
+  var box = $("player-results");
+  box.replaceChildren();
+  box.scrollTop = 0;
+  setText("player-status", "");
+  if (!query) return;
+  if (!roster) {
+    setText("player-status", "Loading players…");
+    if (loadingPlayers) return;
+    loadingPlayers = true;
+    api("players").then(function (data) {
+      roster = data.players;
+      loadingPlayers = false;
+      searchPlayers();
+    }).catch(function () {
+      loadingPlayers = false;
+      if ($("player-input").value) {
+        setText("player-status", "Search unavailable. Type the FPL display name and press Add.");
+      }
+    });
+    return;
+  }
+  var matches = roster.filter(function (player) {
+    return [player.name, player.full, player.club].some(function (field) {
+      return field && searchKey(field).includes(query);
+    });
+  });
+  setText("player-status", matches.length ? matches.length + " found" : "No matches. Check the spelling or add the FPL display name manually.");
+  matches.forEach(function (player) {
+    var label = player.full || player.name;
+    if (!searchKey(label).includes(searchKey(player.name))) label += " (" + player.name + ")";
+    var button = makeElement("button", "player-result", label);
+    button.type = "button";
+    button.appendChild(makeElement("small", "", player.club));
+    button.onclick = function () { selectPlayer(player); };
+    box.appendChild(button);
+  });
+}
+
 function addPlayer() {
   var input = $("player-input");
   var name = input.value.replace(/\s+/g, " ").trim();
-  if (name === "") {
+  if (!name || loadingPlayers) return;
+  var query = searchKey(name);
+  var exact = (roster || []).filter(function (p) {
+    return searchKey(p.name) === query || searchKey(p.full || "") === query;
+  });
+  if (exact.length === 1) return selectPlayer(exact[0]);
+  var results = $("player-results").children;
+  if (results.length === 1) return results[0].click();
+  if (results.length) {
+    results[0].focus();
     return;
   }
-  var lower = name.toLowerCase();
-  for (var i = 0; i < settings.players.length; i++) {
-    if (settings.players[i].toLowerCase() === lower) {
-      input.value = "";
+  selectPlayer({ name: name });
+}
+
+function selectPlayer(player) {
+  var name = player.name;
+  var existing = settings.players.find(function (saved) {
+    return searchKey(saved) === searchKey(name);
+  });
+  if (existing) {
+    if (!player.club) name = existing;
+    settings.players[settings.players.indexOf(existing)] = name;
+    if (existing !== name) delete settings.player_clubs[existing];
+  } else {
+    if (settings.players.length >= 40) {
+      setText("player-status", "Remove a player before adding more than 40.");
       return;
     }
+    settings.players.push(name);
   }
-  settings.players.push(name);
-  input.value = "";
+  if (player.club) settings.player_clubs[name] = player.club;
+  $("player-input").value = "";
+  searchPlayers();
   renderPlayers();
+  $("player-input").focus();
+  setText("player-status", existing ? name + " is already on your list." : name + " added.");
+}
+
+var clubAliases = {
+  "Paris Saint-Germain": ["PSG"], "Internazionale": ["Inter Milan", "Inter"],
+  "Manchester United": ["Man Utd", "Man United"], "Manchester City": ["Man City"],
+  "Tottenham Hotspur": ["Spurs"], "Borussia Dortmund": ["BVB"],
+  "Bayern Munich": ["Bayern München"], "Barcelona": ["Barça", "FC Barcelona"],
+  "Sporting CP": ["Sporting Lisbon"], "Ajax Amsterdam": ["Ajax"],
+  "LAFC": ["Los Angeles FC"], "Red Bull New York": ["New York Red Bulls"],
+  "AFC Bournemouth": ["Bournemouth"], "Brighton & Hove Albion": ["Brighton"],
+  "FC Cologne": ["Köln"], "Athletic Club": ["Athletic Bilbao"]
+};
+
+function clubKey(value) {
+  return searchKey(value).replace(/ı/g, "i").replace(/\s/g, "");
+}
+
+var clubDirectory = CLUB_GROUPS.flatMap(function (group) {
+  return group.clubs.map(function (name) {
+    return {
+      name: name, league: group.title,
+      names: [name].concat(clubAliases[name] || []).map(clubKey),
+      categories: [group.title, group.country].map(clubKey)
+    };
+  });
+});
+
+function searchClubs() {
+  var query = clubKey($("club-input").value);
+  var box = $("club-results");
+  box.replaceChildren();
+  box.scrollTop = 0;
+  setText("club-status", "");
+  if (!query) return [];
+  var matches = clubDirectory.filter(function (club) {
+    return club.names.concat(club.categories).some(key => key.includes(query));
+  });
+  setText("club-status", matches.length ? matches.length + " found" : "No matches. Press Add to follow a custom club.");
+  matches.forEach(function (club) {
+    var button = makeElement("button", "player-result", club.name);
+    button.type = "button";
+    button.disabled = settings.clubs.some(name => club.names.includes(clubKey(name)));
+    button.appendChild(makeElement("small", "", (button.disabled ? "Following · " : "") + club.league));
+    button.onclick = function () { followClub(club.name); };
+    box.appendChild(button);
+  });
+  return matches;
+}
+
+function followClub(name) {
+  if (settings.clubs.length >= 25) return toggleClub(name, true);
+  $("club-input").value = "";
+  toggleClub(name, true);
+  setText("club-status", name + " added. Press Save when you're done.");
+  $("club-input").focus();
 }
 
 function addClub() {
-  var input = $("club-input");
-  var name = input.value.replace(/\s+/g, " ").trim();
-  if (name === "") {
+  var name = $("club-input").value.replace(/\s+/g, " ").trim();
+  var key = clubKey(name);
+  if (!key) return;
+  var matches = searchClubs();
+  if (!matches.length) {
+    if (!settings.clubs.some(saved => clubKey(saved) === key)) followClub(name);
     return;
   }
-  var lower = name.toLowerCase();
-  for (var i = 0; i < settings.clubs.length; i++) {
-    if (settings.clubs[i].toLowerCase() === lower) {
-      input.value = "";
-      return;
-    }
-  }
-  settings.clubs.push(name);
-  input.value = "";
-  renderClubs();
+  var index = matches.findIndex(club => club.names.includes(key));
+  var results = $("club-results").children;
+  if (index >= 0 || matches.length === 1) results[Math.max(index, 0)].click();
+  else $("club-results").querySelector("button:enabled")?.focus();
 }
 
 function saveSettings(extraText) {
@@ -501,11 +700,13 @@ function start() {
   });
   $("test-button").addEventListener("click", sendTest);
   $("delete-button").addEventListener("click", deleteData);
+  $("player-input").addEventListener("input", searchPlayers);
   $("player-input").addEventListener("keydown", function (event) {
     if (event.key === "Enter") {
       addPlayer();
     }
   });
+  $("club-input").addEventListener("input", searchClubs);
   $("club-input").addEventListener("keydown", function (event) {
     if (event.key === "Enter") {
       addClub();
