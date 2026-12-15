@@ -107,10 +107,13 @@ globalThis.fetch = async function (input, init) {
       teams: [{ id: 10, name: "Man City" }, { id: 20, name: "Chelsea" }],
       elements: [
         { id: 1, web_name: "Haaland", first_name: "Erling", second_name: "Haaland", team: 10 },
-        { id: 2, web_name: "Palmer", team: 20 },
+        { id: 2, web_name: "Palmer", team: 20, status: "i", chance_of_playing_next_round: 0, news: "Knee" },
         { id: 3, web_name: "Doku", team: 10 }
       ]
     });
+  }
+  if (url === "https://raw.githubusercontent.com/MehrubMC/matchday-alerts/main/watchlist.json") {
+    return json({ players: ["Haaland", "Palmer", "Missing"], player_clubs: { Palmer: "Chelsea" } });
   }
   if (url === "https://fantasy.premierleague.com/api/entry/123/") {
     return world.fplEntry === null ? json({ detail: "no" }, 404) : json(world.fplEntry);
@@ -145,6 +148,30 @@ async function signIn() {
   return result.data.token;
 }
 
+test("owner squad views use FPL without dispatching workflows", async function () {
+  resetWorld();
+  var token = await signIn();
+  var request = { action: "admin", command: "squad", token: token };
+  assert.equal((await call(request)).status, 403);
+  try {
+    ENV.ADMIN_DISCORD_ID = "u1";
+    var result = await call(request);
+    assert.deepEqual(result.data.skipped, ["Missing"]);
+    assert.equal(result.data.players[0].name, "Palmer");
+    assert.equal(result.data.players[0].chance, 0);
+    assert.equal(result.data.players[1].chance, null);
+    request.command = "my-squad";
+    assert.equal((await call(request)).status, 400);
+    world.subscribers[0].settings.fpl_team_id = 123;
+    var picks = await call(request);
+    assert.equal(picks.data.gameweek, 14);
+    assert.equal(picks.data.players.length, 3);
+    assert.equal(world.dispatch, undefined);
+  } finally {
+    delete ENV.ADMIN_DISCORD_ID;
+  }
+});
+
 test("admin requires the configured owner and a valid command", async function () {
   resetWorld();
   var token = await signIn();
@@ -163,8 +190,13 @@ test("admin requires the configured owner and a valid command", async function (
     assert.equal((await call(request)).status, 400);
     assert.equal(world.dispatch, undefined);
     request.date = "2026-11-08";
+    assert.equal((await call(request)).status, 400);
+    world.subscribers[0].settings.players = ["Haaland"];
     assert.equal((await call(request)).data.runId, 123);
-    assert.deepEqual(world.dispatch, { ref: "main", inputs: { flags: "--force --date 2026-11-08" } });
+    assert.deepEqual(world.dispatch, { ref: "main", inputs: { flags: "--force --admin-only --date 2026-11-08" } });
+    request.command = "force";
+    assert.equal((await call(request)).status, 202);
+    assert.equal(world.dispatch.inputs.flags, "--force --admin-only");
   } finally {
     delete ENV.ADMIN_DISCORD_ID;
     delete ENV.ADMIN_GITHUB_TOKEN;

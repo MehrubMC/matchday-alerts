@@ -293,6 +293,7 @@ function startLogin() {
 }
 
 function signOut(text) {
+  clearSquad();
   $("admin-panel").hidden = true;
   $("admin-panel").open = false;
   storageRemove(TOKEN_KEY, window.localStorage);
@@ -760,15 +761,67 @@ function start() {
   }
 }
 
+function clearSquad() {
+  $("squad-results").hidden = true;
+  setText("squad-rows", "");
+  setText("squad-status", "");
+}
+
+function showSquad(command) {
+  clearSquad();
+  setAdminBusy(true);
+  setText("squad-status", "Checking FPL availability…");
+  api("admin", { command: command }).then(function (data) {
+    if ($("admin-panel").hidden) { return; }
+    var title = "Watchlist · main";
+    if (command === "my-squad") {
+      title = data.team_name + " · Gameweek " + data.gameweek + " picks";
+    }
+    var summary = title + " · " + data.players.length + " players";
+    if (data.skipped && data.skipped.length) {
+      summary += ". No unique match for " + data.skipped.join(", ") + ".";
+    }
+    setText("squad-status", summary);
+    data.players.forEach(function (player) {
+      var row = makeElement("tr");
+      var tone = ["out", "doubtful", "available"][player.order];
+      row.appendChild(makeElement("td", "", player.name));
+      row.appendChild(makeElement("td", "", player.club));
+      row.appendChild(makeElement("td", player.status === "Unknown" ? "" : tone, player.status));
+      row.appendChild(makeElement("td", "", player.chance == null ? "—" : player.chance + "%"));
+      $("squad-rows").appendChild(row);
+      if (player.news) {
+        var detail = makeElement("tr");
+        var news = makeElement("td", "news", player.news);
+        news.colSpan = 4;
+        detail.appendChild(news);
+        $("squad-rows").appendChild(detail);
+      }
+    });
+    $("squad-results").hidden = !data.players.length;
+  }).catch(function (error) {
+    setText("squad-status", error.message);
+  }).then(function () {
+    setAdminBusy(false);
+  });
+}
+
 function runAdminCommand() {
   var command = this.getAttribute("data-command");
+  if (command === "squad" || command === "my-squad") {
+    showSquad(command);
+    return;
+  }
   var request = { command: command };
   if (command === "replay") {
     if (!$("replay-date").reportValidity()) { return; }
     request.date = $("replay-date").value;
   }
-  if (command !== "squad" && command !== "subscribers" &&
-      !window.confirm(this.textContent + "? This can send Discord messages.")) { return; }
+  var prompt = this.textContent + "? This can send Discord messages.";
+  if (command === "force" || command === "replay") {
+    prompt = "Send " + (request.date || "today's") + " alerts to your connected Discord channel only?";
+  }
+  if (command !== "subscribers" && !window.confirm(prompt)) { return; }
 
   var link = $("admin-run");
   link.hidden = true;

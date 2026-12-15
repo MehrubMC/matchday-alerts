@@ -1078,7 +1078,7 @@ def lineups_are_out(lineups):
 
 
 def run_lineup_check(fixtures, now, watchlist, force, player_clubs=None,
-                     today_text=None, sent=None):
+                     today_text=None, sent=None, replay=False):
     """
     The lineup check. Every match that kicks off within the next 90 minutes
     gets looked at on each run until its lineup is out. Then the alert is
@@ -1092,7 +1092,7 @@ def run_lineup_check(fixtures, now, watchlist, force, player_clubs=None,
         today_text = now.strftime("%Y-%m-%d")
     if sent is None:
         sent = {}
-    flags = find_fpl_flags(player_clubs)
+    flags = [] if replay else find_fpl_flags(player_clubs)
 
     alerts = []
     for fixture in fixtures:
@@ -1117,7 +1117,7 @@ def run_lineup_check(fixtures, now, watchlist, force, player_clubs=None,
             continue
 
         club_injuries = []
-        if is_club_fixture(fixture, watchlist):
+        if not replay and is_club_fixture(fixture, watchlist):
             club_injuries = get_club_injuries(fixture, today_text, watchlist)
 
         message = build_lineup_message(fixture, lineups, flags, watchlist,
@@ -1419,6 +1419,42 @@ def show_subscribers(config):
               + str(len(wl["clubs"])) + " clubs")
 
 
+def run_admin_check(config, now, date, replay):
+    """Only use the active owner's saved subscription, never the default webhook."""
+    owner = os.getenv("ADMIN_DISCORD_ID", "").strip()
+    if not supabase_enabled() or not owner.isdecimal():
+        raise SystemExit("Set ADMIN_DISCORD_ID and the Supabase secrets in GitHub Actions.")
+    rows = supabase_request("GET", "subscribers", {
+        "discord_user_id": "eq." + owner, "active": "eq.true",
+        "select": "discord_user_id,webhook_url,settings"
+    })
+    if not rows or len(rows) != 1 or rows[0]["discord_user_id"] != owner:
+        raise SystemExit("Could not verify an active admin subscription.")
+    row = rows[0]
+    watchlist = build_user_watchlist(row["settings"], config)
+    if not row["webhook_url"] or not (watchlist["players"] or watchlist["clubs"]):
+        raise SystemExit("Connect Discord and save your watchlist first.")
+
+    user = {"watchlist": watchlist, "webhook_url": row["webhook_url"]}
+    fpl = get_json(FPL_URL + "/bootstrap-static/")
+    fixtures = get_all_fixtures(date, config["leagues"])
+    if replay:
+        players = pick_player_clubs(fpl, watchlist) if fpl else []
+        alerts = run_lineup_check(filter_fixtures(fixtures, watchlist), now,
+                                  watchlist, True, players, date, replay=True)
+    else:
+        alerts = process_user(user, now, date, True, fpl, fixtures, {})
+
+    label = "Replay" if replay else "Force today"
+    prefix = "**" + label + " · " + date + "**\n"
+    messages = [(key, prefix + text) for key, text in alerts if text]
+    if not messages:
+        messages = [("notice", prefix + "No matching alerts were available for your saved watchlist.")]
+    result = deliver_alerts(user, messages)
+    if result["sent"] != len(messages):
+        raise SystemExit("Discord delivery failed. Check your connected channel.")
+
+
 def main():
     """
     Entry point. Handles the command line options, then runs the pre-deadline
@@ -1468,6 +1504,12 @@ def main():
         log("Replaying fixtures for " + today_text)
 
     reset_run_caches()
+
+    if "--admin-only" in arguments:
+        if not force or ("--date" in arguments and date_option is None):
+            raise SystemExit("Admin checks require --force and a valid date if supplied.")
+        run_admin_check(watchlist, now, today_text, date_option is not None)
+        return
 
     # who to run for, and what has already been sent to each of them
     multi = supabase_enabled()

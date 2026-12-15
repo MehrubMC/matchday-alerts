@@ -62,6 +62,7 @@ jobs:
           # with these two set, the pipeline runs for everyone who signed up on the site
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          ADMIN_DISCORD_ID: ${{ secrets.ADMIN_DISCORD_ID }}
           FLAGS: ${{ github.event.inputs.flags }}
         run: |
           read -r -a args <<< "$FLAGS"

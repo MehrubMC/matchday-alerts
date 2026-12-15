@@ -64,6 +64,27 @@ function visible(page, id) {
   return !page.document.getElementById(id).hidden;
 }
 
+test("admin squad renders news safely and clears old rows on error", async function () {
+  var page = openPage({ token: "owner", confirm: false, answer: function (action, body) {
+    if (action === "get") { return { status: 200, data: { admin: true, settings: {} } }; }
+    if (body.command === "my-squad") { return { status: 400, data: { error: "Import first" } }; }
+    return { status: 200, data: { players: [
+      { name: "Palmer", club: "Chelsea", status: "Injured", order: 0, chance: 0, news: "<b>Knee</b>" }
+    ] } };
+  } });
+  await settle();
+  page.document.querySelector('[data-command="squad"]').click();
+  await settle();
+  var rows = page.document.getElementById("squad-rows");
+  assert.match(rows.textContent, /0%<b>Knee/);
+  assert.equal(rows.querySelector("b"), null);
+  assert.equal(visible(page, "admin-run"), false);
+  page.document.querySelector('[data-command="my-squad"]').click();
+  await settle();
+  assert.equal(rows.textContent, "");
+  assert.equal(page.document.getElementById("squad-status").textContent, "Import first");
+});
+
 test("only the owner sees the panel and can confirm a replay", async function () {
   for (var admin of [false, true]) {
     var page = openPage({ token: "token", answer: function (action) {

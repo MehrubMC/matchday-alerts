@@ -1,3 +1,13 @@
+#squad-results { overflow-x: auto; }
+#squad-results table { width: 100%; border-collapse: collapse; font-size: .94rem; }
+#squad-results th { background: #173349; color: white; }
+#squad-results th, #squad-results td { text-align: left; padding: .6rem; }
+#squad-results td { border-bottom: 1px solid #d9d7bf; }
+#squad-results .out { color: #992f25; font-weight: bold; }
+#squad-results .doubtful { color: #895000; font-weight: bold; }
+#squad-results .available { color: #176047; }
+#squad-results .news { font-size: .86rem; background: #f6f5ed; }
+
 #admin-panel summary {
   cursor: pointer;
   font-size: 1.2rem;

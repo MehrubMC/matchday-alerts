@@ -80,13 +80,24 @@
 
       <details class="card" id="admin-panel" hidden>
         <summary>Admin panel</summary>
+        <p class="small">Check availability for the next gameweek. FPL data may be cached for up to 10 minutes.</p>
+        <div class="row">
+          <button class="button" data-command="squad">Watchlist squad</button>
+          <button class="button" data-command="my-squad">My FPL squad</button>
+        </div>
+        <p id="squad-status" role="status"></p>
+        <div id="squad-results" hidden>
+          <table aria-label="Squad availability">
+            <thead><tr><th>Player</th><th>Club</th><th>Status</th><th>Chance</th></tr></thead>
+            <tbody id="squad-rows"></tbody>
+          </table>
+        </div>
         <p class="small">Run the pipeline on GitHub. Anyone with repository access can read the logs.</p>
         <div class="row">
           <button class="button primary" data-command="run">Run checks now</button>
-          <button class="button" data-command="squad">Watchlist squad</button>
           <button class="button" data-command="subscribers">Subscriber counts</button>
         </div>
-        <p class="small">Force and replay skip timing checks. They only print results in subscriber mode and can send alerts in single-user mode.</p>
+        <p class="small">Force today and Replay date send only to your connected Discord channel. Replay checks historical lineups against your saved players and clubs.</p>
         <div class="row">
           <button class="button" data-command="force">Force today</button>
           <input class="field" type="date" id="replay-date" aria-label="Replay date" required>

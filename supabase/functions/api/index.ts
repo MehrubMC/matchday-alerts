@@ -328,8 +328,15 @@ async function listPlayers(body) {
 
 async function importFpl(body) {
   await getSubscriber(body.token);
+  var squad = await getPicks(body.team_id);
+  var players = squad.players.map(function (player) {
+    return { name: player.name, club: player.club };
+  });
+  return reply(200, { team_name: squad.team_name, gameweek: squad.gameweek, players: players });
+}
 
-  var teamId = parseInt(body.team_id, 10);
+async function getPicks(id) {
+  var teamId = parseInt(id, 10);
   if (!(teamId > 0 && teamId < 100000000)) {
     throw problem(400, "Enter your FPL team ID (just the number).");
   }
@@ -359,12 +366,60 @@ async function importFpl(body) {
   for (var p = 0; p < picks.picks.length; p++) {
     var element = elements[picks.picks[p].element];
     if (element) {
-      players.push({ name: element.web_name, club: teamNames[element.team] || "" });
+      players.push(squadRow(element, teamNames[element.team]));
     }
   }
-  return reply(200, { team_name: entry.name, gameweek: entry.current_event, players: players });
+  return { team_name: entry.name, gameweek: entry.current_event, players: players };
 }
 
+function squadRow(player, club) {
+  var labels = { a: "Available", d: "Doubtful", i: "Injured", s: "Suspended", u: "Unavailable", n: "Unavailable" };
+  var order = { i: 0, s: 0, u: 0, n: 0, d: 1, a: 2 };
+  return {
+    name: player.web_name, club: club || "", status: labels[player.status] || "Unknown",
+    order: order[player.status] ?? 2, chance: player.chance_of_playing_next_round ?? null,
+    news: player.news || ""
+  };
+}
+
+function squadName(value) {
+  return value.trim().toLowerCase().replace(/ß/g, "ss").normalize("NFKD").replace(/\p{M}/gu, "");
+}
+
+// Match the pipeline's surname and club hints, including hyphenated names.
+function matchesWatch(player, surname, club, hint) {
+  var words = squadName(player.web_name).split(" ");
+  if (!words.some(word => word === surname || word.split("-").includes(surname))) { return false; }
+  if (!hint) { return true; }
+  var aliases = { "man city": "manchester city", "man utd": "manchester united",
+    "spurs": "tottenham", "nott'm forest": "nottingham forest" };
+  var team = squadName(club || "");
+  var wanted = squadName(hint);
+  if (team === wanted) { return true; }
+  team = aliases[team] || team;
+  return team && (team.includes(wanted) || wanted.includes(team));
+}
+
+async function watchlistSquad() {
+  var response = await fetch("https://raw.githubusercontent.com/MehrubMC/matchday-alerts/main/watchlist.json");
+  var list = response.ok ? await response.json().catch(() => null) : null;
+  if (!Array.isArray(list?.players)) { throw problem(502, "Could not read watchlist.json from main."); }
+  var boot = await getBootstrap();
+  var clubs = new Map(boot.teams.map(team => [team.id, team.name]));
+  var rows = [];
+  var skipped = [];
+  for (var name of list.players) {
+    var surname = squadName(name).split(" ").pop();
+    var hint = list.player_clubs?.[name];
+    var matches = boot.elements.filter(player => matchesWatch(player, surname, clubs.get(player.team), hint));
+    if (matches.length === 1) {
+      rows.push(squadRow(matches[0], clubs.get(matches[0].team)));
+    } else {
+      skipped.push(name);
+    }
+  }
+  return { players: rows, skipped: skipped };
+}
 
 // ---------- the other actions ----------
 
@@ -379,15 +434,27 @@ async function runCommand(body) {
     return fail(403, "Only the site owner can run commands.");
   }
 
+  if (body.command === "squad" || body.command === "my-squad") {
+    var squad;
+    if (body.command === "my-squad") {
+      var id = subscriber.settings.fpl_team_id;
+      if (!id) { return fail(400, "Import your FPL squad below first."); }
+      squad = await getPicks(id);
+    } else {
+      squad = await watchlistSquad();
+    }
+    squad.players.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+    return reply(200, squad);
+  }
+
   // Never forward arbitrary command lines from the browser.
   var flags;
   switch (body.command) {
     case "run": flags = ""; break;
-    case "force": flags = "--force"; break;
+    case "force": flags = "--force --admin-only"; break;
     case "demo": flags = "--demo"; break;
     case "demo-deadline": flags = "--demo-deadline"; break;
     case "test-alert": flags = "--test-alert"; break;
-    case "squad": flags = "--squad"; break;
     case "subscribers": flags = "--subscribers"; break;
     case "replay":
       var date = body.date;
@@ -396,11 +463,19 @@ async function runCommand(body) {
           new Date(date).toISOString().slice(0, 10) !== date) {
         return fail(400, "Choose a valid replay date.");
       }
-      flags = "--force --date " + date;
+      flags = "--force --admin-only --date " + date;
       break;
     default: return fail(400, "Unknown command.");
   }
 
+  if (body.command === "force" || body.command === "replay") {
+    if (!subscriber.active || !subscriber.webhook_url) {
+      return fail(400, "Reconnect your Discord channel first.");
+    }
+    if (!subscriber.settings.players?.length && !subscriber.settings.clubs?.length) {
+      return fail(400, "Save players or clubs to your watchlist first.");
+    }
+  }
   var key = Deno.env.get("ADMIN_GITHUB_TOKEN");
   if (!key) { return fail(503, "Set ADMIN_GITHUB_TOKEN in Supabase first."); }
   var url = "https://api.github.com/repos/MehrubMC/matchday-alerts/actions/workflows/matchday-alerts.yml/dispatches";

@@ -1076,6 +1076,46 @@ class TestManyPeople(unittest.TestCase):
             for p in patches:
                 p.stop()
 
+    def test_admin_replay_and_force_only_send_to_owner(self):
+        owner = {"discord_user_id": "123", "webhook_url": "owner-hook",
+                 "settings": {"players": ["Haaland"], "clubs": ["Liverpool"]}}
+        with (
+            patch.dict(os.environ, ADMIN_DISCORD_ID="123"),
+            patch("main.load_dotenv"),
+            patch("main.load_watchlist", return_value=CONFIG),
+            patch("main.supabase_enabled", return_value=True),
+            patch("main.supabase_request", return_value=[owner]) as db,
+            patch("main.load_subscribers") as everyone,
+            patch("main.save_sent_to_db") as save,
+            patch("main.get_json", return_value=FPL_FOR_USERS),
+            patch("main.get_all_fixtures", return_value=[make_fixture(60)]) as fixtures,
+            patch("main.fetch_lineups", return_value=self.lineup_out()),
+            patch("main.get_club_injuries", return_value=[]) as injuries,
+            patch("main.run_early_injury_check", return_value=[]) as deadline,
+            patch("main.send_to_webhook", return_value="ok") as send,
+        ):
+            args = ["main.py", "--force", "--admin-only"]
+            with patch("sys.argv", args + ["--date", "2026-12-06"]):
+                main.main()
+            self.assertEqual(db.call_args.args[2]["discord_user_id"], "eq.123")
+            self.assertEqual(fixtures.call_args.args[0], "2026-12-06")
+            self.assertIn("Lineup Alert", send.call_args.args[1])
+            self.assertIn("2026-12-06", send.call_args.args[1])
+            injuries.assert_not_called()
+            deadline.assert_not_called()
+            with patch("sys.argv", args):
+                main.main()
+                deadline.assert_called_once()
+                fixtures.return_value = []
+                main.main()
+                self.assertIn("No matching", send.call_args.args[1])
+                db.return_value = []
+                with self.assertRaises(SystemExit):
+                    main.main()
+            self.assertEqual([c.args[0] for c in send.call_args_list], ["owner-hook"] * 3)
+            everyone.assert_not_called()
+            save.assert_not_called()
+
     def test_everyone_is_alerted_once_and_not_again(self):
         users = [make_user("one", ["Haaland"], []),
                  make_user("two", [], ["Liverpool"])]
