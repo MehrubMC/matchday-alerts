@@ -64,6 +64,27 @@ function visible(page, id) {
   return !page.document.getElementById(id).hidden;
 }
 
+test("only the owner sees the panel and can confirm a replay", async function () {
+  for (var admin of [false, true]) {
+    var page = openPage({ token: "token", answer: function (action) {
+      return { status: 200, data: action === "get" ? { settings: {}, admin: admin } : { runId: 123 } };
+    } });
+    await settle();
+    assert.equal(visible(page, "admin-panel"), admin);
+    if (!admin) { continue; }
+    var button = page.document.querySelector('[data-command="replay"]');
+    page.document.getElementById("replay-date").value = "2026-11-08";
+    page.window.__confirmAnswer = false;
+    button.click();
+    assert.equal(page.calls.some(function (c) { return c.action === "admin"; }), false);
+    page.window.__confirmAnswer = true;
+    button.click();
+    await settle();
+    assert.deepEqual(page.calls.at(-1), { action: "admin", token: "token", command: "replay", date: "2026-11-08" });
+    assert.match(page.document.getElementById("admin-run").href, /runs\/123$/);
+  }
+});
+
 var SAVED = { players: ["Haaland", "Palmer"], clubs: ["Barcelona", "Bayern Munich"],
   player_clubs: { Haaland: "Man City" }, fpl_team_id: 123 };
 

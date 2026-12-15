@@ -293,6 +293,8 @@ function startLogin() {
 }
 
 function signOut(text) {
+  $("admin-panel").hidden = true;
+  $("admin-panel").open = false;
   storageRemove(TOKEN_KEY, window.localStorage);
   settings = { players: [], clubs: [], player_clubs: {}, fpl_team_id: null };
   showSignedIn(false);
@@ -306,7 +308,7 @@ function finishLogin(code) {
   api("login", { code: code, redirect_uri: redirectUri() }).then(function (data) {
     storageSet(TOKEN_KEY, data.token, window.localStorage);
     hideMessage();
-    openSettings(data.username, data.settings);
+    openSettings(data.username, data.settings, data.admin);
     showMessage("You're connected. Import your squad or add players, then press Save.", "success");
   }).catch(function (error) {
     showMessage(error.message, "error");
@@ -316,7 +318,8 @@ function finishLogin(code) {
 
 // ---------- showing the settings ----------
 
-function openSettings(username, savedSettings) {
+function openSettings(username, savedSettings, admin) {
+  $("admin-panel").hidden = isDemo || admin !== true;
   settings = {
     players: savedSettings.players || [],
     clubs: savedSettings.clubs || [],
@@ -674,7 +677,7 @@ function deleteData() {
 function loadSignedInPage() {
   api("get").then(function (data) {
     hideMessage();
-    openSettings(data.username, data.settings);
+    openSettings(data.username, data.settings, data.admin);
     if (data.active === false) {
       showMessage("Your Discord webhook stopped working, so alerts are paused. Sign out and click Add to Discord again.", "error");
     }
@@ -755,6 +758,43 @@ function start() {
   if (storageGet(TOKEN_KEY, window.localStorage)) {
     loadSignedInPage();
   }
+}
+
+function runAdminCommand() {
+  var command = this.getAttribute("data-command");
+  var request = { command: command };
+  if (command === "replay") {
+    if (!$("replay-date").reportValidity()) { return; }
+    request.date = $("replay-date").value;
+  }
+  if (command !== "squad" && command !== "subscribers" &&
+      !window.confirm(this.textContent + "? This can send Discord messages.")) { return; }
+
+  var link = $("admin-run");
+  link.hidden = true;
+  setText("admin-status", "Requesting run…");
+  setAdminBusy(true);
+  api("admin", request).then(function (result) {
+    setText("admin-status", "GitHub accepted the run. Check the logs for results.");
+    link.href = "https://github.com/MehrubMC/matchday-alerts/actions";
+    if (result.runId) { link.href += "/runs/" + result.runId; }
+    link.hidden = false;
+  }).catch(function (error) {
+    setText("admin-status", error.message);
+  }).then(function () {
+    setAdminBusy(false);
+  });
+}
+
+function setAdminBusy(busy) {
+  for (var i = 0; i < adminButtons.length; i++) {
+    adminButtons[i].disabled = busy;
+  }
+}
+
+var adminButtons = document.querySelectorAll("#admin-panel button");
+for (var i = 0; i < adminButtons.length; i++) {
+  adminButtons[i].onclick = runAdminCommand;
 }
 
 start();

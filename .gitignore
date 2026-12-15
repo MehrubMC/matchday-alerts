@@ -4,4 +4,13 @@ __pycache__/
 *.pyc
 state/
 node_modules/
-/supabase/schema.sql
+*.sql
+/SETUP-WEB.md
+/supabase/.temp/
+.venv/
+.pytest_cache/
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db

@@ -78,6 +78,30 @@
         </div>
       </div>
 
+      <details class="card" id="admin-panel" hidden>
+        <summary>Admin panel</summary>
+        <p class="small">Run the pipeline on GitHub. Anyone with repository access can read the logs.</p>
+        <div class="row">
+          <button class="button primary" data-command="run">Run checks now</button>
+          <button class="button" data-command="squad">Watchlist squad</button>
+          <button class="button" data-command="subscribers">Subscriber counts</button>
+        </div>
+        <p class="small">Force and replay skip timing checks. They only print results in subscriber mode and can send alerts in single-user mode.</p>
+        <div class="row">
+          <button class="button" data-command="force">Force today</button>
+          <input class="field" type="date" id="replay-date" aria-label="Replay date" required>
+          <button class="button" data-command="replay">Replay date</button>
+        </div>
+        <p class="small">Send samples to the pipeline’s Discord webhook.</p>
+        <div class="row">
+          <button class="button" data-command="test-alert">Test webhook</button>
+          <button class="button" data-command="demo">Demo alerts</button>
+          <button class="button" data-command="demo-deadline">Demo deadline</button>
+        </div>
+        <p role="status" id="admin-status"></p>
+        <a id="admin-run" target="_blank" rel="noopener" hidden>View run and logs on GitHub ↗</a>
+      </details>
+
       <div class="card">
         <h2 class="tight">1. Import your FPL squad</h2>
         <p class="small">Open the FPL website and go to your Points page. The number in the address after <code>/entry/</code> is your team ID.</p>

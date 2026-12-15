@@ -118,6 +118,10 @@ globalThis.fetch = async function (input, init) {
   if (url === "https://fantasy.premierleague.com/api/entry/123/event/14/picks/") {
     return json({ picks: world.fplPicks });
   }
+  if (url === "https://api.github.com/repos/MehrubMC/matchday-alerts/actions/workflows/matchday-alerts.yml/dispatches") {
+    world.dispatch = JSON.parse(init.body);
+    return json({ workflow_run_id: 123 });
+  }
   throw new Error("The test didn't expect a request to " + url);
 };
 
@@ -140,6 +144,32 @@ async function signIn() {
   var result = await call({ action: "login", code: "abc", redirect_uri: "https://site/" });
   return result.data.token;
 }
+
+test("admin requires the configured owner and a valid command", async function () {
+  resetWorld();
+  var token = await signIn();
+  var request = { action: "admin", command: "run", token: token, admin: true };
+  try {
+    ENV.ADMIN_GITHUB_TOKEN = "fake";
+    assert.equal((await call(request)).status, 403);
+    ENV.ADMIN_DISCORD_ID = "another";
+    assert.equal((await call(request)).status, 403);
+    ENV.ADMIN_DISCORD_ID = "u1";
+    assert.equal((await call({ action: "get", token: token })).data.admin, true);
+    request.command = "--demo; echo";
+    assert.equal((await call(request)).status, 400);
+    request.command = "replay";
+    request.date = "2026-02-30";
+    assert.equal((await call(request)).status, 400);
+    assert.equal(world.dispatch, undefined);
+    request.date = "2026-11-08";
+    assert.equal((await call(request)).data.runId, 123);
+    assert.deepEqual(world.dispatch, { ref: "main", inputs: { flags: "--force --date 2026-11-08" } });
+  } finally {
+    delete ENV.ADMIN_DISCORD_ID;
+    delete ENV.ADMIN_GITHUB_TOKEN;
+  }
+});
 
 test("login creates a person and returns a token and empty settings", async function () {
   resetWorld();

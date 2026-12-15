@@ -281,7 +281,7 @@ async function login(body) {
       settings: settings
     }, "return=minimal");
   }
-  return reply(200, { token: token, username: username, settings: settings });
+  return reply(200, { token: token, username: username, settings: settings, admin: isOwner(discordUser.id) });
 }
 
 
@@ -368,10 +368,63 @@ async function importFpl(body) {
 
 // ---------- the other actions ----------
 
+function isOwner(id) {
+  var owner = Deno.env.get("ADMIN_DISCORD_ID");
+  return Boolean(owner && owner === id);
+}
+
+async function runCommand(body) {
+  var subscriber = await getSubscriber(body.token);
+  if (!isOwner(subscriber.discord_user_id)) {
+    return fail(403, "Only the site owner can run commands.");
+  }
+
+  // Never forward arbitrary command lines from the browser.
+  var flags;
+  switch (body.command) {
+    case "run": flags = ""; break;
+    case "force": flags = "--force"; break;
+    case "demo": flags = "--demo"; break;
+    case "demo-deadline": flags = "--demo-deadline"; break;
+    case "test-alert": flags = "--test-alert"; break;
+    case "squad": flags = "--squad"; break;
+    case "subscribers": flags = "--subscribers"; break;
+    case "replay":
+      var date = body.date;
+      if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+          date.startsWith("0000") || !Number.isFinite(Date.parse(date)) ||
+          new Date(date).toISOString().slice(0, 10) !== date) {
+        return fail(400, "Choose a valid replay date.");
+      }
+      flags = "--force --date " + date;
+      break;
+    default: return fail(400, "Unknown command.");
+  }
+
+  var key = Deno.env.get("ADMIN_GITHUB_TOKEN");
+  if (!key) { return fail(503, "Set ADMIN_GITHUB_TOKEN in Supabase first."); }
+  var url = "https://api.github.com/repos/MehrubMC/matchday-alerts/actions/workflows/matchday-alerts.yml/dispatches";
+  var response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Authorization": "Bearer " + key,
+      "Accept": "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "matchday-alerts",
+      "X-GitHub-Api-Version": "2026-03-10"
+    },
+    body: JSON.stringify({ ref: "main", inputs: { flags: flags } })
+  });
+  if (!response.ok) { return fail(502, "GitHub rejected the run. Check the workflow and token permissions."); }
+  var run = await response.json().catch(function () { return {}; });
+  return reply(202, { runId: run.workflow_run_id });
+}
+
 async function getSettings(body) {
   var subscriber = await getSubscriber(body.token);
   return reply(200, {
     username: subscriber.discord_username,
+    admin: isOwner(subscriber.discord_user_id),
     settings: subscriber.settings,
     active: subscriber.active
   });
@@ -443,6 +496,7 @@ async function handler(request) {
   try {
     if (body.action === "login") { return await login(body); }
     if (body.action === "get") { return await getSettings(body); }
+    if (body.action === "admin") { return await runCommand(body); }
     if (body.action === "save") { return await saveSettings(body); }
     if (body.action === "players") { return await listPlayers(body); }
     if (body.action === "import_fpl") { return await importFpl(body); }
