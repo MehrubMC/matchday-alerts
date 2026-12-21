@@ -37,6 +37,20 @@ class SyncTests(unittest.TestCase):
             self.assertEqual(user["settings"]["clubs"], ["Barcelona"])
             self.assertEqual(user["settings"]["sync_gameweek"], 12)
 
+    def test_ids_survive_sync_and_override_stale_names_and_clubs(self):
+        self.user["settings"]["player_ids"] = {"Keep": 99, "Old": 88}
+        self.data["elements"][2]["web_name"] = "1"
+        squad_sync.refresh([self.user], self.data, self.fetch, self.save)
+        watch = self.user["watchlist"]
+        self.assertEqual(set(watch["player_ids"].values()), set(range(15)) | {99})
+        watch["players"] = ["Keep"]
+        self.data["elements"].append(dict(id=99, web_name="New", team=1, status="a",
+                                          news="", chance_of_playing_next_round=None))
+        rows = main.pick_player_clubs(self.data, watch)
+        self.assertEqual([(p["name"], p["team"]) for p in rows], [("New", "Arsenal")])
+        watch["player_ids"]["Keep"] = 100
+        self.assertEqual(main.pick_player_clubs(self.data, watch), [])
+
     def test_current_and_opted_out_squads_are_left_alone(self):
         for option in [{"auto_sync": False}, {"auto_sync": True, "sync_gameweek": 12}]:
             self.user["settings"].update(option)

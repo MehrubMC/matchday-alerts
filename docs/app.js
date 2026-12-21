@@ -327,6 +327,7 @@ function openSettings(username, savedSettings, admin) {
   settings = {
     players: savedSettings.players || [],
     clubs: savedSettings.clubs || [],
+    player_ids: savedSettings.player_ids || {},
     player_clubs: savedSettings.player_clubs || {},
     fpl_team_id: savedSettings.fpl_team_id || null
   };
@@ -352,6 +353,7 @@ function removePlayer(name) {
   if (settings.manual_players) {
     settings.manual_players = settings.manual_players.filter(function (item) { return item !== name; });
   }
+  delete settings.player_ids[name];
   delete settings.player_clubs[name];
   renderPlayers();
 }
@@ -523,10 +525,14 @@ function addPlayer() {
 function selectPlayer(player) {
   var name = player.name;
   var existing = settings.players.find(function (saved) {
+    if (player.id && settings.player_ids[saved]) return settings.player_ids[saved] === player.id;
     return searchKey(saved) === searchKey(name);
   });
   if (existing) {
-    if (!player.club) name = existing;
+    if (!player.club || settings.player_ids[existing]) name = existing;
+    if (settings.manual_players && existing !== name) {
+      settings.manual_players = settings.manual_players.map(item => item === existing ? name : item);
+    }
     settings.players[settings.players.indexOf(existing)] = name;
     if (existing !== name) delete settings.player_clubs[existing];
   } else {
@@ -534,8 +540,10 @@ function selectPlayer(player) {
       setText("player-status", "Remove a player before adding more than 40.");
       return;
     }
+    if (settings.players.includes(name)) name += " #" + player.id;
     settings.players.push(name);
   }
+  if (player.id) settings.player_ids[name] = player.id;
   if (player.club) settings.player_clubs[name] = player.club;
   if (!existing && settings.manual_players) settings.manual_players.push(name);
   $("player-input").value = "";
@@ -633,6 +641,7 @@ function saveSettings(extraText) {
   setText("save-status", "Saving...");
   return api("save", { settings: settings }).then(function (data) {
     settings = data.settings;
+    settings.player_ids ||= {};
     showSyncStatus();
     renderPlayers();
     renderClubs();
@@ -657,19 +666,27 @@ function importSquad() {
   api("import_fpl", { team_id: teamId }).then(function (data) {
     var names = [];
     var hints = {};
+    var ids = {};
     data.players.forEach(function (player) {
-      names.push(player.name);
-      if (player.club) {
-        hints[player.name] = player.club;
-      }
+      var name = player.name;
+      var manualId = settings.manual_players?.includes(name) && settings.player_ids[name];
+      if (names.includes(name) || (manualId && manualId !== player.id)) name += " #" + player.id;
+      names.push(name);
+      if (player.id) ids[name] = player.id;
+      if (player.club) hints[name] = player.club;
     });
     // Older imports have no source information. Keep names outside the new squad.
     var manual = settings.manual_players || settings.players.filter(function (name) {
       return !settings.fpl_team_id || names.indexOf(name) === -1;
     });
+    manual = manual.map(function (name) {
+      var id = settings.player_ids[name];
+      return (id && names.find(key => ids[key] === id)) || name;
+    });
     manual.forEach(function (name) {
       if (names.indexOf(name) === -1) {
         names.push(name);
+        if (settings.player_ids[name]) ids[name] = settings.player_ids[name];
         if (settings.player_clubs[name]) hints[name] = settings.player_clubs[name];
       }
     });
@@ -679,6 +696,7 @@ function importSquad() {
     settings.manual_players = manual;
     settings.sync_gameweek = data.gameweek;
     settings.players = names;
+    settings.player_ids = ids;
     settings.player_clubs = hints;
     settings.fpl_team_id = parseInt(teamId, 10);
     renderPlayers();

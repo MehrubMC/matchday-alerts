@@ -9,6 +9,8 @@ def merge_picks(settings, data, picks, week):
     players = {player["id"]: player for player in data["elements"]}
     names = []
     hints = {}
+    ids = {}
+    saved_ids = settings.get("player_ids", {})
     if not isinstance(picks, list) or len(picks) != 15:
         return None
     for pick in picks:
@@ -16,19 +18,31 @@ def merge_picks(settings, data, picks, week):
         if not player or player["team"] not in teams:
             return None
         name = player["web_name"]
-        if name in names:
+        if player["id"] in ids.values():
             return None
+        manual_id = saved_ids.get(name) if name in settings["manual_players"] else None
+        if name in names or (manual_id and manual_id != player["id"]):
+            name = f'{name} #{player["id"]}'
+        ids[name] = player["id"]
         names.append(name)
         hints[name] = teams[player["team"]]
+    manual = []
     for name in settings["manual_players"]:
+        player_id = saved_ids.get(name)
+        if player_id in ids.values():
+            manual.append(next(key for key in ids if ids[key] == player_id))
+            continue
+        manual.append(name)
+        club = settings.get("player_clubs", {}).get(name)
         if name not in names:
             names.append(name)
-            club = settings.get("player_clubs", {}).get(name)
+            if player_id is not None:
+                ids[name] = player_id
             if club:
                 hints[name] = club
     if len(names) > 40:
         return None
-    return dict(settings, players=names, player_clubs=hints, sync_gameweek=week)
+    return dict(settings, manual_players=manual, players=names, player_ids=ids, player_clubs=hints, sync_gameweek=week)
 
 
 def refresh(users, data, fetch_picks, save):
@@ -62,6 +76,7 @@ def refresh(users, data, fetch_picks, save):
             failures += 1
             continue
         user["settings"] = updated
+        user["watchlist"]["player_ids"] = updated["player_ids"]
         user["watchlist"]["players"] = updated["players"]
         user["watchlist"]["player_clubs"] = updated["player_clubs"]
     return failures

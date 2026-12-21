@@ -113,7 +113,7 @@ function normalAnswers(action, body) {
   if (action === "login") { return { status: 200, data: { token: "t".repeat(64), username: "Mehrub", settings: { players: [], clubs: [], player_clubs: {}, fpl_team_id: null } } }; }
   if (action === "get") { return { status: 200, data: { username: "Mehrub", settings: SAVED, active: true } }; }
   if (action === "save") { return { status: 200, data: { settings: body.settings } }; }
-  if (action === "import_fpl") { return { status: 200, data: { team_name: "My Team", gameweek: 14, players: [{ name: "Haaland", club: "Man City" }, { name: "Doku", club: "Man City" }] } }; }
+  if (action === "import_fpl") { return { status: 200, data: { team_name: "My Team", gameweek: 14, players: [{ id: 42, name: "Haaland", club: "Man City" }, { id: 43, name: "Doku", club: "Man City" }] } }; }
   if (action === "test") { return { status: 200, data: { sent: true } }; }
   if (action === "delete") { return { status: 200, data: { deleted: true } }; }
   return { status: 400, data: { error: "Unknown" } };
@@ -258,6 +258,7 @@ test("importing a squad fills the players and saves them", async function () {
   assert.deepEqual(saved.players, ["Haaland", "Doku", "Palmer"]);
   assert.deepEqual(saved.manual_players, ["Palmer"]);
   assert.equal(saved.sync_gameweek, 14);
+  assert.deepEqual(saved.player_ids, { Haaland: 42, Doku: 43 });
   assert.equal(saved.auto_sync, false);
   assert.deepEqual(saved.player_clubs, { Haaland: "Man City", Doku: "Man City" });
   assert.equal(saved.fpl_team_id, 123);

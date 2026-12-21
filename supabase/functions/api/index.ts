@@ -173,11 +173,14 @@ function cleanSettings(input) {
 
   // a club hint is only kept for a player who is still in the list
   var hints = {};
+  var ids = {};
   var rawHints = {};
   if (input.player_clubs && typeof input.player_clubs === "object") {
     rawHints = input.player_clubs;
   }
   for (var i = 0; i < players.length; i++) {
+    var id = input.player_ids?.[players[i]];
+    if (Number.isSafeInteger(id) && id > 0) ids[players[i]] = id;
     var club = cleanName(rawHints[players[i]]);
     if (club !== "") {
       hints[players[i]] = club;
@@ -188,7 +191,7 @@ function cleanSettings(input) {
   if (!(teamId > 0 && teamId < 100000000)) {
     teamId = null;
   }
-  var settings = { players: players, clubs: clubs, player_clubs: hints, fpl_team_id: teamId };
+  var settings = { players: players, clubs: clubs, player_ids: ids, player_clubs: hints, fpl_team_id: teamId };
   if (teamId && Array.isArray(input.manual_players) && Number.isInteger(input.sync_gameweek) &&
       input.sync_gameweek > 0 && input.sync_gameweek <= 38) {
     settings.manual_players = cleanList(input.manual_players, MAX_PLAYERS).filter(name => players.includes(name));
@@ -329,7 +332,7 @@ async function listPlayers(body) {
   var clubs = new Map(boot.teams.map(team => [team.id, team.name]));
   return reply(200, {
     players: boot.elements.map(player => ({
-      name: player.web_name,
+      id: player.id, name: player.web_name,
       full: [player.first_name, player.second_name].filter(Boolean).join(" "),
       club: clubs.get(player.team) || ""
     }))
@@ -339,8 +342,11 @@ async function listPlayers(body) {
 async function importFpl(body) {
   await getSubscriber(body.token);
   var squad = await getPicks(body.team_id);
+  if (squad.players.length !== 15 || new Set(squad.players.map(p => p.id)).size !== 15) {
+    throw problem(502, "FPL returned an incomplete squad. Your saved players are unchanged. Try again later.");
+  }
   var players = squad.players.map(function (player) {
-    return { name: player.name, club: player.club };
+    return { id: player.id, name: player.name, club: player.club };
   });
   return reply(200, { team_name: squad.team_name, gameweek: squad.gameweek, players: players });
 }
@@ -386,7 +392,7 @@ function squadRow(player, club) {
   var labels = { a: "Available", d: "Doubtful", i: "Injured", s: "Suspended", u: "Unavailable", n: "Unavailable" };
   var order = { i: 0, s: 0, u: 0, n: 0, d: 1, a: 2 };
   return {
-    name: player.web_name, club: club || "", status: labels[player.status] || "Unknown",
+    id: player.id, name: player.web_name, club: club || "", status: labels[player.status] || "Unknown",
     order: order[player.status] ?? 2, chance: player.chance_of_playing_next_round ?? null,
     news: player.news || ""
   };
@@ -421,7 +427,8 @@ async function watchlistSquad() {
   for (var name of list.players) {
     var surname = squadName(name).split(" ").pop();
     var hint = list.player_clubs?.[name];
-    var matches = boot.elements.filter(player => matchesWatch(player, surname, clubs.get(player.team), hint));
+    var id = list.player_ids?.[name];
+    var matches = boot.elements.filter(player => id ? player.id === id : matchesWatch(player, surname, clubs.get(player.team), hint));
     if (matches.length === 1) {
       rows.push(squadRow(matches[0], clubs.get(matches[0].team)));
     } else {

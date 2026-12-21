@@ -270,17 +270,24 @@ def pick_player_clubs(fpl_data, watchlist):
     for team in fpl_data["teams"]:
         team_names[team["id"]] = team["name"]
 
+    by_id = {p["id"]: p for p in fpl_data["elements"] if "id" in p}
+    ids = watchlist.get("player_ids", {})
     wanted_clubs = watchlist.get("player_clubs", {})
     result = []
     for watch_name in watchlist["players"]:
-        matches = []
-        for player in fpl_data["elements"]:
-            if name_matches(watch_name, player["web_name"]):
-                matches.append(player)
+        player_id = ids.get(watch_name)
+        if player_id is not None:
+            if player_id not in by_id:
+                log(f"Could not find FPL ID {player_id} for '{watch_name}'.")
+                continue
+            matches = [by_id[player_id]]
+        else:
+            matches = [p for p in fpl_data["elements"]
+                       if name_matches(watch_name, p["web_name"])]
 
         # if the name matches several players, use the club from watchlist.json
         # to pick one
-        if watch_name in wanted_clubs:
+        if player_id is None and watch_name in wanted_clubs:
             narrowed = []
             for player in matches:
                 club = team_names.get(player["team"], "")
@@ -1268,6 +1275,7 @@ def build_user_watchlist(settings, config):
         "leagues": config["leagues"],
         "player_league": config["player_league"],
         "players": settings.get("players", []),
+        "player_ids": settings.get("player_ids", {}),
         "player_clubs": settings.get("player_clubs", {}),
         "news_pages": config.get("news_pages", []),
     }
@@ -1393,6 +1401,11 @@ def process_user(user, now, today_text, force, fpl_data, all_fixtures, sent,
     alerts = []
     if fpl_data is not None:
         player_clubs = pick_player_clubs(fpl_data, watchlist)
+        if watchlist.get("player_ids"):
+            # Use current FPL names for headlines and keep free-text follows.
+            names = [p["name"] for p in player_clubs]
+            names.extend(n for n in watchlist["players"] if n not in watchlist["player_ids"])
+            watchlist = dict(watchlist, players=list(dict.fromkeys(names)))
         alerts = alerts + run_early_injury_check(
             now, force, fpl_data, player_clubs, watchlist, sent, verbose)
 
