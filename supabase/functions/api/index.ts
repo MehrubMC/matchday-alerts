@@ -86,7 +86,7 @@ async function db(method, path, body, prefer) {
   });
   var text = await response.text();
   if (!response.ok) {
-    console.error("Database error", method, path, response.status, text);
+    console.error("Database error", method, path.split("?")[0], response.status);
     throw problem(500, "Database error. Please try again.");
   }
   if (text === "") {
@@ -188,7 +188,17 @@ function cleanSettings(input) {
   if (!(teamId > 0 && teamId < 100000000)) {
     teamId = null;
   }
-  return { players: players, clubs: clubs, player_clubs: hints, fpl_team_id: teamId };
+  var settings = { players: players, clubs: clubs, player_clubs: hints, fpl_team_id: teamId };
+  if (teamId && Array.isArray(input.manual_players) && Number.isInteger(input.sync_gameweek) &&
+      input.sync_gameweek > 0 && input.sync_gameweek <= 38) {
+    settings.manual_players = cleanList(input.manual_players, MAX_PLAYERS).filter(name => players.includes(name));
+    settings.sync_gameweek = input.sync_gameweek;
+    settings.auto_sync = input.auto_sync === true;
+  }
+  if (input.auto_sync === true && (!settings.auto_sync || settings.manual_players.length > 25)) {
+    throw problem(400, "Import your FPL squad and keep at most 25 manual follows to sync.");
+  }
+  return settings;
 }
 
 
@@ -428,12 +438,23 @@ function isOwner(id) {
   return Boolean(owner && owner === id);
 }
 
+async function dashboard() {
+  var midnight = new Date().toISOString().slice(0, 10) + "T00:00:00Z";
+  var recent = await db("GET", "pipeline_runs?select=run_id,attempt,created_at,status,detail,subscribers,alerts,matches,pending&order=created_at.desc&limit=8");
+  var today = await db("GET", "pipeline_runs?select=alerts&created_at=gte." + midnight + "&limit=1000");
+  var success = await db("GET", "pipeline_runs?select=created_at&status=eq.ok&order=created_at.desc&limit=1");
+  var sent = 0;
+  for (var row of today) { sent += row.alerts; }
+  return reply(200, { recent: recent, alerts_today: sent, last_success: success[0]?.created_at || null });
+}
+
 async function runCommand(body) {
   var subscriber = await getSubscriber(body.token);
   if (!isOwner(subscriber.discord_user_id)) {
     return fail(403, "Only the site owner can run commands.");
   }
 
+  if (body.command === "dashboard") { return await dashboard(); }
   if (body.command === "squad" || body.command === "my-squad") {
     var squad;
     if (body.command === "my-squad") {

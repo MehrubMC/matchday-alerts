@@ -1,3 +1,18 @@
+.sync-option { display: block; font-weight: bold; margin-top: 16px; }
+.sync-option input { accent-color: #176047; }
+.health { margin: 16px 0; padding: 16px; background: #eef5f1; border-radius: 10px; }
+.health .attention { color: #92371e; }
+#metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+#metrics div { background: white; padding: 12px; border-radius: 6px; }
+#metrics dt { font-size: .85rem; color: #386861; }
+#metrics dd { margin: 0; font-size: 1.6rem; font-weight: bold; }
+#recent-checks { list-style: none; padding: 0; font-size: .9rem; }
+#recent-checks li { padding: 8px 0; border-top: 1px solid #c5dbce; }
+#admin-panel .health summary { font-size: .95rem; }
+@media (max-width: 720px) {
+  #metrics { grid-template-columns: repeat(2, 1fr); }
+}
+
 #squad-results { overflow-x: auto; }
 #squad-results table { width: 100%; border-collapse: collapse; font-size: .94rem; }
 #squad-results th { background: #173349; color: white; }

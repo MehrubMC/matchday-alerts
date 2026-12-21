@@ -293,6 +293,9 @@ function startLogin() {
 }
 
 function signOut(text) {
+  $("health-body").hidden = true;
+  setText("recent-checks", "");
+  setText("metrics", "");
   clearSquad();
   $("admin-panel").hidden = true;
   $("admin-panel").open = false;
@@ -328,6 +331,10 @@ function openSettings(username, savedSettings, admin) {
     fpl_team_id: savedSettings.fpl_team_id || null
   };
   setText("username", username || "there");
+  settings.manual_players = savedSettings.manual_players || null;
+  settings.sync_gameweek = savedSettings.sync_gameweek || null;
+  $("auto-sync").checked = savedSettings.auto_sync === true;
+  showSyncStatus();
   $("fpl-id").value = settings.fpl_team_id ? String(settings.fpl_team_id) : "";
   showSignedIn(true);
   renderPlayers();
@@ -342,6 +349,9 @@ function removePlayer(name) {
     }
   }
   settings.players = kept;
+  if (settings.manual_players) {
+    settings.manual_players = settings.manual_players.filter(function (item) { return item !== name; });
+  }
   delete settings.player_clubs[name];
   renderPlayers();
 }
@@ -355,6 +365,9 @@ function renderPlayers() {
   }
   settings.players.forEach(function (name) {
     var chip = makeElement("span", "chip", name);
+    if (settings.manual_players && settings.manual_players.indexOf(name) !== -1) {
+      chip.appendChild(makeElement("small", "", "Manual"));
+    }
     var club = settings.player_clubs[name];
     if (club) {
       chip.appendChild(makeElement("small", "", club));
@@ -524,6 +537,7 @@ function selectPlayer(player) {
     settings.players.push(name);
   }
   if (player.club) settings.player_clubs[name] = player.club;
+  if (!existing && settings.manual_players) settings.manual_players.push(name);
   $("player-input").value = "";
   searchPlayers();
   renderPlayers();
@@ -601,17 +615,34 @@ function addClub() {
   else $("club-results").querySelector("button:enabled")?.focus();
 }
 
+function showSyncStatus() {
+  var text = settings.sync_gameweek ? "Imported gameweek " + settings.sync_gameweek + "." : "";
+  if ($("auto-sync").checked) {
+    text += settings.sync_gameweek ? " Sync restores squad members at the next update." : "Import your squad to enable sync.";
+  }
+  setText("sync-status", text);
+}
+
 function saveSettings(extraText) {
+  if ($("auto-sync").checked && !settings.sync_gameweek) {
+    showSyncStatus();
+    showMessage("Import your squad first or uncheck automatic sync.", "error");
+    return Promise.resolve(false);
+  }
+  settings.auto_sync = $("auto-sync").checked;
   setText("save-status", "Saving...");
   return api("save", { settings: settings }).then(function (data) {
     settings = data.settings;
+    showSyncStatus();
     renderPlayers();
     renderClubs();
     var summary = settings.players.length + " players and " + settings.clubs.length + " clubs";
     setText("save-status", (extraText ? extraText + " " : "") + "Saved: " + summary + ".");
+    return true;
   }).catch(function (error) {
     setText("save-status", "");
     showMessage(error.message, "error");
+    return false;
   });
 }
 
@@ -632,6 +663,21 @@ function importSquad() {
         hints[player.name] = player.club;
       }
     });
+    // Older imports have no source information. Keep names outside the new squad.
+    var manual = settings.manual_players || settings.players.filter(function (name) {
+      return !settings.fpl_team_id || names.indexOf(name) === -1;
+    });
+    manual.forEach(function (name) {
+      if (names.indexOf(name) === -1) {
+        names.push(name);
+        if (settings.player_clubs[name]) hints[name] = settings.player_clubs[name];
+      }
+    });
+    if (names.length > 40 || ($("auto-sync").checked && manual.length > 25)) {
+      throw new Error("Keep up to 25 manual follows to leave room for the FPL squad.");
+    }
+    settings.manual_players = manual;
+    settings.sync_gameweek = data.gameweek;
     settings.players = names;
     settings.player_clubs = hints;
     settings.fpl_team_id = parseInt(teamId, 10);
@@ -640,8 +686,9 @@ function importSquad() {
     return saveSettings("");
   }).catch(function (error) {
     setText("import-status", error.message);
-  }).then(function () {
+  }).then(function (saved) {
     $("import-button").disabled = false;
+    if (saved === false) { setText("import-status", "Import was not saved. Please retry."); return; }
     if ($("import-status").textContent.indexOf("Saving...") !== -1) {
       setText("import-status", "Squad imported and saved.");
     }
@@ -697,6 +744,7 @@ function start() {
     signOut("You're signed out. Your alerts keep running.");
   });
   $("import-button").addEventListener("click", importSquad);
+  $("auto-sync").addEventListener("change", showSyncStatus);
   $("player-add").addEventListener("click", addPlayer);
   $("club-add").addEventListener("click", addClub);
   $("save-button").addEventListener("click", function () {
@@ -845,7 +893,62 @@ function setAdminBusy(busy) {
   }
 }
 
-var adminButtons = document.querySelectorAll("#admin-panel button");
+function refreshHealth() {
+  if ($("admin-panel").hidden || $("refresh-health").disabled) return;
+  $("refresh-health").disabled = true;
+  $("health-body").hidden = true;
+  setText("health-label", "Loading pipeline activity…");
+  api("admin", { command: "dashboard" }).then(function (data) {
+    if ($("admin-panel").hidden) return;
+    var last = data.recent[0];
+    if (!last) {
+      setText("health-label", "Waiting for the first scheduled check");
+      return;
+    }
+    var labels = { ok: "Healthy", failed: "Failed", warning: "Needs attention" };
+    var stale = Date.now() - Date.parse(last.created_at) > 45 * 60 * 1000;
+    var health = stale ? "No check in 45 minutes" : labels[last.status];
+    setText("health-label", health + " · " + new Date(last.created_at).toLocaleString());
+    $("health-label").className = stale || last.status !== "ok" ? "attention" : "";
+    setText("last-success", data.last_success ? "Last successful check " +
+      new Date(data.last_success).toLocaleString() : "No successful checks recorded");
+    setText("metrics", "");
+    function metric(label, count) {
+      var box = makeElement("div");
+      box.appendChild(makeElement("dt", "", label));
+      box.appendChild(makeElement("dd", "", String(count)));
+      $("metrics").appendChild(box);
+    }
+    metric("Active watchlists", last.subscribers);
+    metric("Alerts today (UTC)", data.alerts_today);
+    metric("Matches monitored", last.matches);
+    metric("Pending lineups", last.pending);
+    setText("recent-checks", "");
+    data.recent.forEach(function (run) {
+      var item = makeElement("li");
+      var link = makeElement("a", "", new Date(run.created_at).toLocaleString());
+      link.href = "https://github.com/MehrubMC/matchday-alerts/actions/runs/" + run.run_id + "/attempts/" + run.attempt;
+      link.target = "_blank";
+      link.rel = "noopener";
+      item.appendChild(link);
+      item.appendChild(makeElement("span", "", " · " + labels[run.status] + " · " + run.alerts + " sent"));
+      if (run.detail) item.appendChild(makeElement("div", "attention", run.detail));
+      $("recent-checks").appendChild(item);
+    });
+    $("health-body").hidden = false;
+  }).catch(function (error) {
+    setText("health-label", "Dashboard unavailable. " + error.message);
+  }).then(function () {
+    $("refresh-health").disabled = false;
+  });
+}
+
+$("refresh-health").onclick = refreshHealth;
+$("admin-panel").addEventListener("toggle", function () {
+  if (this.open) refreshHealth();
+});
+
+var adminButtons = document.querySelectorAll("#admin-panel button[data-command]");
 for (var i = 0; i < adminButtons.length; i++) {
   adminButtons[i].onclick = runAdminCommand;
 }

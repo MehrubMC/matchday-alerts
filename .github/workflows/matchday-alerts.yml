@@ -67,3 +67,23 @@ jobs:
         run: |
           read -r -a args <<< "$FLAGS"
           python main.py "${args[@]}"
+
+      - name: Notify the owner on failure
+        if: failure()
+        env:
+          ADMIN_FAILURE_WEBHOOK_URL: ${{ secrets.ADMIN_FAILURE_WEBHOOK_URL }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          url = os.getenv("ADMIN_FAILURE_WEBHOOK_URL")
+          if not url:
+              print("::warning::Set ADMIN_FAILURE_WEBHOOK_URL for private failure alerts.")
+              raise SystemExit(0)
+          run = "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]
+          data = json.dumps({"content": "Matchday Alerts failed. Check the run: " + run}).encode()
+          request = urllib.request.Request(url, data, {"Content-Type": "application/json", "User-Agent": "matchday-alerts"})
+          try:
+              urllib.request.urlopen(request, timeout=10).close()
+          except Exception:
+              print("::warning::Could not deliver the owner notification.")
+          PY

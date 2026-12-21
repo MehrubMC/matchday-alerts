@@ -214,6 +214,38 @@ test("an expired token quietly signs the person out", async function () {
   assert.equal(page.window.localStorage.getItem("matchday_token"), null);
 });
 
+test("dashboard refresh shows stale data and renders errors as text", async function () {
+  var page = openPage({ token: "owner", answer: function (action) {
+    if (action === "get") return { status: 200, data: { admin: true, settings: {} } };
+    return { status: 200, data: { alerts_today: 7, recent: [
+      { created_at: "2020-01-01", run_id: "42", attempt: 1, detail: "<b>Error</b>",
+        status: "failed", subscribers: 4, matches: 3, alerts: 1, pending: 2 }
+    ] } };
+  } });
+  await settle();
+  page.document.getElementById("admin-panel").open = true;
+  await settle();
+  assert.match(page.document.getElementById("health-label").textContent, /45 minutes/);
+  assert.equal(page.document.querySelectorAll("#metrics dd")[1].textContent, "7");
+  assert.equal(page.document.querySelector("#recent-checks b"), null);
+  assert.match(page.document.querySelector("#recent-checks a").href, /runs\/42\/attempts\/1/);
+});
+
+test("opting in replaces old picks and preserves manual players", async function () {
+  var page = openPage({ token: "x", answer: function (action, body) {
+    if (action === "get") return { status: 200, data: { settings: {
+      players: ["Old", "Manual"], manual_players: ["Manual"], sync_gameweek: 13, fpl_team_id: 123
+    } } };
+    return normalAnswers(action, body);
+  } });
+  await settle();
+  page.document.getElementById("auto-sync").click();
+  page.document.getElementById("import-button").click();
+  await settle();
+  assert.equal(page.calls.at(-1).settings.auto_sync, true);
+  assert.deepEqual(page.calls.at(-1).settings.players, ["Haaland", "Doku", "Manual"]);
+});
+
 test("importing a squad fills the players and saves them", async function () {
   var page = openPage({ token: "x".repeat(64), answer: normalAnswers });
   await settle();
@@ -223,7 +255,10 @@ test("importing a squad fills the players and saves them", async function () {
   var actions = page.calls.map(function (call) { return call.action; });
   assert.deepEqual(actions, ["get", "import_fpl", "save"]);
   var saved = page.calls[2].settings;
-  assert.deepEqual(saved.players, ["Haaland", "Doku"]);
+  assert.deepEqual(saved.players, ["Haaland", "Doku", "Palmer"]);
+  assert.deepEqual(saved.manual_players, ["Palmer"]);
+  assert.equal(saved.sync_gameweek, 14);
+  assert.equal(saved.auto_sync, false);
   assert.deepEqual(saved.player_clubs, { Haaland: "Man City", Doku: "Man City" });
   assert.equal(saved.fpl_team_id, 123);
   assert.match(page.document.getElementById("import-status").textContent, /imported and saved/);

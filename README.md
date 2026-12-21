@@ -4,6 +4,32 @@ Python pipeline that checks soccer lineups and injury news against your own
 watchlist and sends alerts to a private Discord channel. It runs on a schedule
 through GitHub Actions.
 
+[Open the site](https://mehrubmc.github.io/matchday-alerts/) · [Try the demo](https://mehrubmc.github.io/matchday-alerts/?demo=1) · [Deploy or upgrade](DEPLOYMENT.md)
+
+## How the pieces fit together
+
+```mermaid
+flowchart LR
+    Site[GitHub Pages] -->|Sign in and save| API[Supabase Edge Function]
+    API -->|OAuth| Discord
+    API <-->|Settings and metrics| DB[(Supabase)]
+    API -->|Owner commands| Actions[GitHub Actions]
+    Timer[15 minute schedule] --> Actions
+    Actions --> Python[Python pipeline]
+    Python <-->|Watchlists, history and metrics| DB
+    Python -->|Read| Sources[ESPN, FPL and news feeds]
+    Python -->|Personal alerts| Discord
+    Actions -->|Failed jobs| Owner[Private owner channel]
+```
+
+## What it looks like
+
+The admin screenshot uses sample data. Open **Recent checks** to see the last eight normal runs, their warning or error summaries and links to GitHub logs.
+
+![Admin dashboard and squad availability with sample data](admin-example.png)
+
+![Example Discord alert](docs/example-alert.png)
+
 ## Data sources
 
 - **ESPN's public soccer API:** today's fixtures and official lineups
@@ -26,14 +52,20 @@ alerts arrive on their own.
 - **Website:** plain HTML, CSS and JavaScript in `docs/`, hosted on GitHub Pages.
 - **Function:** `supabase/functions/api` finishes the Discord sign-in, imports FPL
   squads (FPL blocks browsers), saves settings and sends test alerts.
-- **Database:** two Supabase tables, `subscribers` and `sent_alerts`
-  (`supabase/schema.sql`), locked down so only the function and the pipeline can
-  read them.
+- **Database:** subscribers, sent_alerts and pipeline_runs store private settings, delivery history and aggregate run metrics. [Database setup](DEPLOYMENT.md) includes the SQL and access controls.
 - **Pipeline:** with `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` set, one run loads
   every subscriber, fetches ESPN and FPL once, and sends each person only their
   own alerts. Without them it still runs for one person from `watchlist.json`.
 
-See `SETUP-WEB.md` for the full setup, step by step.
+### Automatic squad sync
+
+Check **Automatically sync my FPL squad** and import your FPL team. When FPL publishes the next gameweek’s picks, the next normal run refreshes the saved squad. Transfers stay private until picks are published. Manual follows (up to 25) and followed clubs stay in place. Incomplete picks keep the previous squad until a later check. Uncheck the option and save to keep a snapshot instead.
+
+### Owner controls
+
+The server checks the signed-in Discord ID for every admin request. Watchlist squad reads the public watchlist on main. My FPL squad fetches the latest published picks for your saved team ID. Force today and Replay date send to the configured owner's connected channel only. Replay uses current club assignments and omits injury reports. Run checks now can notify all subscribers.
+
+The dashboard shows active watchlists, deliveries since midnight UTC, distinct fixtures monitored for the day and lineups checked but still pending. It flags data older than 45 minutes. Only normal pipeline runs contribute. A database outage or a failure before Python starts may leave no record, so check Actions if the dashboard goes stale.
 
 ## What it does
 
@@ -46,9 +78,20 @@ See `SETUP-WEB.md` for the full setup, step by step.
    entirely, and shows FPL injury news for players in that match. It also draws the starting XI in formation, with the bench listed underneath, for watched
    clubs and for teams with one of your players (marked with *).
 
-If nothing relevant turns up, it sends nothing. A small file (`state/sent.json`) remembers
-which alerts already went out, so a skipped run never means a missed alert and the same
-alert is never sent twice. GitHub Actions keeps that file between runs with its cache.
+Normal checks stay quiet when nothing matches. Single-user runs cache `state/sent.json`. Subscriber runs stop if they cannot read delivery history and record each confirmed message immediately. A crash between Discord accepting a message and saving its key can still cause a repeat. Missed checks can also miss a lineup window.
+
+The pipeline retries transient data requests up to twice. It avoids retrying uncertain Discord posts in the same run. Failed jobs can notify a private owner webhook. Partial fixture coverage and deferred squad updates appear as dashboard warnings.
+
+## Automated tests
+
+The [test workflow](.github/workflows/tests.yml) runs on pushes and pull requests without service credentials. The local suite passed 128 Python, 22 function and 25 website tests using fake services. These tests do not verify live delivery.
+
+```sh
+python -m pip install -r requirements.txt
+python -m unittest discover -v
+npm install --no-save --ignore-scripts jsdom@31.3.0
+node --test supabase/test-function.mjs tests-web/site.test.mjs
+```
 
 ## Setup
 
@@ -57,19 +100,17 @@ alert is never sent twice. GitHub Actions keeps that file between runs with its 
 3. `pip install -r requirements.txt`
 4. `python main.py --test-alert` sends a test message to Discord.
 5. `python main.py --demo` sends two sample alerts (fake data) to Discord. Best for presenting.
-6. `python main.py --force` skips the timing windows and runs on real data. You only get a message if something relevant is happening today.
+6. `python main.py --force` skips timing windows. With Supabase configured it prints a dry run. Single-user mode can send real messages.
 7. `python main.py --force --date 2026-11-08` replays a past matchday with real lineups from ESPN (change the date to any day with matches). Good for testing when there are no games today.
 8. `python main.py --squad` prints your squad's status table from live FPL data.
 9. `python main.py --demo-deadline` sends a sample pre-deadline alert (squad table and a scraped headline) from fake data.
-10. `python -m unittest test_pipeline.py -v` runs the mock-data tests for the pipeline.
+10. `python -m unittest discover -v` runs the mock-data tests for the pipeline.
 11. `node --test supabase/test-function.mjs` tests the function, and `node --test tests-web/site.test.mjs` tests the website (run `npm install jsdom` first). Neither needs any accounts.
 12. `python main.py --subscribers` shows how many people are signed up (needs the Supabase settings).
 
 ## GitHub Actions
 
-Push this repo to GitHub, then add repository secrets
-(Settings > Secrets and variables > Actions): `DISCORD_WEBHOOK_URL`, and
-optionally `API_FOOTBALL_KEY`.
+Follow the [deployment guide](DEPLOYMENT.md) for the required secrets and dashboard setup.
 
 The workflow in `.github/workflows/matchday-alerts.yml` runs every 15 minutes.
 GitHub's own schedule is unreliable (it can skip runs for hours), so it's best to also

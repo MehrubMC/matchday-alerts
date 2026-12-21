@@ -88,6 +88,12 @@ globalThis.fetch = async function (input, init) {
     }
   }
 
+  if (url.startsWith("https://x.supabase.co/rest/v1/pipeline_runs?")) {
+    var query = new URL(url).searchParams;
+    if (query.has("status")) return json([{ created_at: "2026-12-15T10:00:00Z" }]);
+    if (query.has("created_at")) return json([{ alerts: 2 }, { alerts: 4 }]);
+    return json([{ run_id: "100", status: "failed", detail: "Could not load subscribers" }]);
+  }
   if (url === "https://discord.com/api/oauth2/token") {
     if (world.tokenStatus !== 200) { return json({ error: "invalid_grant" }, world.tokenStatus); }
     var data = { access_token: "access", token_type: "Bearer", scope: "identify webhook.incoming" };
@@ -147,6 +153,33 @@ async function signIn() {
   var result = await call({ action: "login", code: "abc", redirect_uri: "https://site/" });
   return result.data.token;
 }
+
+test("dashboard restricts metrics to the owner and totals deliveries", async function () {
+  resetWorld();
+  var request = { action: "admin", command: "dashboard", token: await signIn() };
+  assert.equal((await call(request)).status, 403);
+  try {
+    ENV.ADMIN_DISCORD_ID = "u1";
+    var data = (await call(request)).data;
+    assert.equal(data.alerts_today, 6);
+    assert.equal(data.recent[0].status, "failed");
+    assert.equal(data.last_success, "2026-12-15T10:00:00Z");
+    assert.equal(world.dispatch, undefined);
+  } finally {
+    delete ENV.ADMIN_DISCORD_ID;
+  }
+});
+
+test("automatic sync requires an import and keeps only followed manual players", async function () {
+  resetWorld();
+  var request = { action: "save", token: await signIn(), settings: { auto_sync: true } };
+  assert.equal((await call(request)).status, 400);
+  Object.assign(request.settings, { sync_gameweek: 12, fpl_team_id: 123,
+    players: ["A", "B"], manual_players: ["A", "Missing"] });
+  var result = await call(request);
+  assert.equal(result.data.settings.auto_sync, true);
+  assert.deepEqual(result.data.settings.manual_players, ["A"]);
+});
 
 test("owner squad views use FPL without dispatching workflows", async function () {
   resetWorld();

@@ -44,6 +44,7 @@ import os
 import re
 import sys
 import textwrap
+import time
 import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import urljoin
@@ -54,6 +55,7 @@ from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
 import demo_data
+import squad_sync
 
 # ESPN's unofficial public soccer API (no key needed)
 ESPN_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer"
@@ -79,7 +81,9 @@ KEEP_SENT_SECONDS = 3 * 24 * 60 * 60
 DB_SENT_SECONDS = 24 * 60 * 60
 
 # things fetched during one run, so 100 people don't mean 100 requests
-RUN_CACHE = {"pages": {}, "lineups": {}, "injuries": {}, "api_fixtures": {}}
+RUN_CACHE = {"pages": {}, "lineups": {}, "injuries": {}, "api_fixtures": {}, "pending": {}}
+RUN_STATS = {}
+RUN_WARNINGS = set()
 
 
 def log(text):
@@ -93,6 +97,23 @@ def load_watchlist(path="watchlist.json"):
         return json.load(file)
 
 
+def retry_request(request, *args, **kwargs):
+    """Only retry reads and writes that are safe to repeat."""
+    for attempt in range(3):
+        try:
+            response = request(*args, **kwargs)
+            if response.status_code not in (408, 429, 500, 502, 503, 504) or attempt == 2:
+                return response
+            delay = getattr(response, "headers", {}).get("Retry-After", "")
+            if delay and (not delay.isdecimal() or int(delay) > 10):
+                return response
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt == 2:
+                raise
+            delay = ""
+        time.sleep(int(delay) if delay else 2 ** attempt)
+
+
 def get_json(url, params=None, extra_headers=None):
     """
     GET a URL and return the JSON. If anything goes wrong, log it and return
@@ -102,7 +123,7 @@ def get_json(url, params=None, extra_headers=None):
     if extra_headers:
         headers.update(extra_headers)
     try:
-        response = requests.get(url, headers=headers, params=params,
+        response = retry_request(requests.get, url, headers=headers, params=params,
                                 timeout=TIMEOUT_SECONDS)
         response.raise_for_status()
         return response.json()
@@ -361,6 +382,9 @@ def squad_table(player_clubs):
 
 def reset_run_caches():
     """Empty the per-run caches. Called once at the start of every run."""
+    RUN_STATS.clear()
+    RUN_STATS.update(subscribers=0, alerts=0, matches=0, pending=0)
+    RUN_WARNINGS.clear()
     for name in RUN_CACHE:
         RUN_CACHE[name] = {}
 
@@ -374,7 +398,7 @@ def get_text(url):
     if url in RUN_CACHE["pages"]:
         return RUN_CACHE["pages"][url]
     try:
-        response = requests.get(url, headers=HEADERS, timeout=TIMEOUT_SECONDS)
+        response = retry_request(requests.get, url, headers=HEADERS, timeout=TIMEOUT_SECONDS)
         response.raise_for_status()
         html = response.text
     except requests.exceptions.RequestException as error:
@@ -630,6 +654,7 @@ def get_all_fixtures(today_text, leagues):
                         {"dates": today_text.replace("-", "")})
         # a failed request isn't cached, so it gets retried on the next run
         if data is None:
+            RUN_WARNINGS.add("Some fixture lists were unavailable")
             continue
 
         league_fixtures = parse_scoreboard(data, league)
@@ -714,6 +739,8 @@ def fetch_lineups(fixture):
     lineups = []
     if data is not None:
         lineups = parse_espn_rosters(data)
+    else:
+        RUN_WARNINGS.add("An ESPN lineup request failed")
     RUN_CACHE["lineups"][key] = lineups
     return lineups
 
@@ -1113,6 +1140,7 @@ def run_lineup_check(fixtures, now, watchlist, force, player_clubs=None,
         lineups = fetch_lineups(fixture)
         # not announced yet, so leave it and try again on the next run
         if not lineups_are_out(lineups):
+            RUN_CACHE["pending"][key] = True
             log("Lineups for " + name + " are not out yet.")
             continue
 
@@ -1139,14 +1167,13 @@ def send_to_webhook(url, message):
         response = requests.post(url, json={"content": message},
                                  timeout=TIMEOUT_SECONDS)
     except requests.exceptions.RequestException as error:
-        log("Could not reach Discord: " + str(error))
+        log("Could not reach Discord: " + type(error).__name__)
         return "failed"
 
     # Discord answers 204 No Content when the webhook works
     if response.status_code in (200, 204):
         return "ok"
-    log("Discord said " + str(response.status_code) + ": "
-        + response.text[:200])
+    log("Discord returned HTTP " + str(response.status_code))
     if response.status_code in (401, 404):
         return "gone"
     return "failed"
@@ -1191,19 +1218,19 @@ def supabase_request(method, path, params=None, body=None, prefer=None):
         headers["Prefer"] = prefer
     url = os.getenv("SUPABASE_URL").rstrip("/") + "/rest/v1/" + path
     try:
-        response = requests.request(method, url, headers=headers,
+        response = retry_request(requests.request, method, url, headers=headers,
                                     params=params, json=body,
                                     timeout=TIMEOUT_SECONDS)
         response.raise_for_status()
     except requests.exceptions.RequestException as error:
-        log("Supabase request failed for " + path + ": " + str(error))
+        log("Supabase request failed for " + path.split("?")[0] + ": " + type(error).__name__)
         return None
     if response.text.strip() == "":
-        return []
+        return [] if method != "GET" else None
     try:
         return response.json()
     except ValueError:
-        return []
+        return None
 
 
 def supabase_get_all(path, params):
@@ -1218,7 +1245,7 @@ def supabase_get_all(path, params):
         page_params["limit"] = "1000"
         page_params["offset"] = str(offset)
         page = supabase_request("GET", path, page_params)
-        if page is None:
+        if not isinstance(page, list):
             return None
         rows = rows + page
         if len(page) < 1000:
@@ -1254,7 +1281,7 @@ def load_subscribers(config):
     couldn't be reached.
     """
     rows = supabase_get_all("subscribers", {
-        "active": "eq.true", "select": "id,webhook_url,settings",
+        "active": "eq.true", "select": "id,webhook_url,settings,updated_at",
         "order": "id.asc"})
     if rows is None:
         return None
@@ -1262,9 +1289,10 @@ def load_subscribers(config):
     for row in rows:
         settings = row.get("settings") or {}
         if len(settings.get("players", [])) == 0 and \
-                len(settings.get("clubs", [])) == 0:
+                len(settings.get("clubs", [])) == 0 and not settings.get("auto_sync"):
             continue
         users.append({"id": row["id"], "webhook_url": row["webhook_url"],
+                      "settings": settings, "updated_at": row.get("updated_at"),
                       "watchlist": build_user_watchlist(settings, config)})
     return users
 
@@ -1280,8 +1308,7 @@ def parse_db_time(text, fallback):
 def load_sent_from_db(now):
     """
     Which alerts were already sent in the last day, as a dict of subscriber id
-    to a dict of key to time. Returns an empty dict if it can't be read (a
-    repeat alert is better than a missing one).
+    to a dict of key to time. Stop before sending if history is unavailable.
     """
     cutoff = datetime.fromtimestamp(now.timestamp() - DB_SENT_SECONDS,
                                     timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1290,7 +1317,7 @@ def load_sent_from_db(now):
         "order": "subscriber_id.asc,key.asc"})
     sent_by_user = {}
     if rows is None:
-        return sent_by_user
+        raise SystemExit("Cannot read alert history. Delivery paused to prevent duplicates.")
     for row in rows:
         user_sent = sent_by_user.setdefault(row["subscriber_id"], {})
         user_sent[row["key"]] = parse_db_time(row["sent_at"], now.timestamp())
@@ -1301,8 +1328,10 @@ def save_sent_to_db(rows):
     """Remember newly sent alerts. Rows that already exist are ignored."""
     if len(rows) == 0:
         return
-    supabase_request("POST", "sent_alerts", {"on_conflict": "subscriber_id,key"},
-                     rows, "resolution=ignore-duplicates,return=minimal")
+    saved = supabase_request("POST", "sent_alerts", {"on_conflict": "subscriber_id,key"},
+                             rows, "resolution=ignore-duplicates,return=minimal")
+    if saved is None:
+        raise SystemExit("Cannot save alert history. Check Discord before retrying.")
 
 
 def prune_sent_in_db(now):
@@ -1373,7 +1402,7 @@ def process_user(user, now, today_text, force, fpl_data, all_fixtures, sent,
     return alerts
 
 
-def deliver_alerts(user, alerts, dry_run=False):
+def deliver_alerts(user, alerts, dry_run=False, remember=False):
     """
     Send one person's alerts to their webhook. Returns a dict with "handled"
     (keys to remember: sent, or nothing to send), "sent" (how many messages
@@ -1397,9 +1426,14 @@ def deliver_alerts(user, alerts, dry_run=False):
             log("Alert sent to Discord.")
             result["handled"].append(key)
             result["sent"] = result["sent"] + 1
+            if remember:
+                RUN_STATS["alerts"] += 1
+                save_sent_to_db([{"subscriber_id": user["id"], "key": key}])
         elif outcome == "gone":
             result["gone"] = True
             return result
+        else:
+            RUN_WARNINGS.add("Discord delivery failed")
     return result
 
 
@@ -1422,8 +1456,11 @@ def show_subscribers(config):
 def run_admin_check(config, now, date, replay):
     """Only use the active owner's saved subscription, never the default webhook."""
     owner = os.getenv("ADMIN_DISCORD_ID", "").strip()
-    if not supabase_enabled() or not owner.isdecimal():
-        raise SystemExit("Set ADMIN_DISCORD_ID and the Supabase secrets in GitHub Actions.")
+    if not owner.isdecimal():
+        raise SystemExit("Set ADMIN_DISCORD_ID to your numeric Discord user ID in GitHub Actions.")
+    if not supabase_enabled():
+        missing = "SUPABASE_URL" if not os.getenv("SUPABASE_URL") else "SUPABASE_SERVICE_KEY"
+        raise SystemExit("Missing GitHub Actions secret " + missing)
     rows = supabase_request("GET", "subscribers", {
         "discord_user_id": "eq." + owner, "active": "eq.true",
         "select": "discord_user_id,webhook_url,settings"
@@ -1513,13 +1550,15 @@ def main():
 
     # who to run for, and what has already been sent to each of them
     multi = supabase_enabled()
+    if not multi and (os.getenv("SUPABASE_URL") or os.getenv("SUPABASE_SERVICE_KEY")):
+        raise SystemExit("Incomplete Supabase configuration. Check SUPABASE_URL and SUPABASE_SERVICE_KEY.")
     dry_run = False
     sent_by_user = {}
     if multi:
         users = load_subscribers(watchlist)
         if users is None:
-            log("Could not load the subscribers, so nothing was checked.")
-            return
+            raise SystemExit("Could not load subscribers. No alerts were sent.")
+        RUN_STATS["subscribers"] = len(users)
         log(str(len(users)) + " subscribers.")
         if force:
             # --force would otherwise message every subscriber
@@ -1536,33 +1575,46 @@ def main():
     # FPL data: which club each player is at, plus injury news
     fpl_data = get_json(FPL_URL + "/bootstrap-static/")
 
+    if fpl_data is None:
+        RUN_WARNINGS.add("FPL unavailable")
+    elif multi and not force:
+        def fetch_picks(team, week):
+            return get_json(f"{FPL_URL}/entry/{team}/event/{week}/picks/")
+
+        failures = squad_sync.refresh(users, fpl_data, fetch_picks, supabase_request)
+        if failures:
+            RUN_WARNINGS.add(f"{failures} squad updates deferred")
+
     # ESPN data: today's fixtures for every league anyone follows
     all_fixtures = get_all_fixtures(today_text, watchlist["leagues"])
     if len(all_fixtures) == 0:
         log("No relevant fixtures today.")
 
     total_sent = 0
-    new_rows = []
+    monitored = set()
     for index, user in enumerate(users):
         sent = sent_by_user.setdefault(user["id"], {})
         alerts = process_user(user, now, today_text, force, fpl_data,
                               all_fixtures, sent, index == 0)
-        result = deliver_alerts(user, alerts, dry_run)
+        for match in filter_fixtures(all_fixtures, user["watchlist"]):
+            monitored.add(match["id"])
+        result = deliver_alerts(user, alerts, dry_run, remember=multi and not force)
         total_sent = total_sent + result["sent"]
-        # only remember it if it really went out (or there was nothing to send)
-        if not force:
+        # Multi-user delivery saves confirmed sends immediately. Leave empty
+        # results eligible for another check if data was temporarily missing.
+        if not force and not multi:
             for key in result["handled"]:
                 sent[key] = now.timestamp()
-                new_rows.append({"subscriber_id": user["id"], "key": key})
         if result["gone"] and multi and not dry_run:
             log("A webhook no longer exists, so that subscriber is paused.")
             deactivate_subscriber(user["id"])
 
+    RUN_STATS["matches"] = len(monitored)
+    RUN_STATS["pending"] = len(RUN_CACHE["pending"])
     if total_sent == 0:
         log("Nothing to send this run.")
     if not force:
         if multi:
-            save_sent_to_db(new_rows)
             prune_sent_in_db(now)
         else:
             save_sent(sent_by_user["local"], now)
@@ -1570,5 +1622,34 @@ def main():
     log("Done.")
 
 
+def monitored_run():
+    """Only count normal checks in the dashboard, never demos or admin tests."""
+    reset_run_caches()
+    error = ""
+    try:
+        main()
+        if RUN_WARNINGS:
+            summary = ". ".join(sorted(RUN_WARNINGS))
+            if "Discord delivery failed" in RUN_WARNINGS or "FPL unavailable" in RUN_WARNINGS:
+                raise SystemExit(summary)
+            log("::warning::" + summary)
+    except SystemExit as exc:
+        error = str(exc) if isinstance(exc.code, str) else "Pipeline stopped"
+        raise
+    except Exception as exc:
+        error = "Unexpected " + type(exc).__name__
+        raise
+    finally:
+        run_id = os.getenv("GITHUB_RUN_ID")
+        if run_id and supabase_enabled() and len(sys.argv) == 1:
+            status = "failed" if error else ("warning" if RUN_WARNINGS else "ok")
+            row = dict(RUN_STATS, run_id=run_id, attempt=int(os.getenv("GITHUB_RUN_ATTEMPT", "1")),
+                       status=status, detail=error or ". ".join(sorted(RUN_WARNINGS)))
+            saved = supabase_request("POST", "pipeline_runs", body=row,
+                                     prefer="resolution=ignore-duplicates,return=minimal")
+            if saved is None:
+                log("::warning::Could not save dashboard metrics. Check the pipeline_runs table.")
+
+
 if __name__ == "__main__":
-    main()
+    monitored_run()

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Matchday Alerts: lineups and injury news in your Discord</title>
   <meta name="description" content="Matchday Alerts posts official lineups and injury news for your Fantasy Premier League squad and your clubs in your Discord server.">
-  <link rel="stylesheet" href="style.css?v=20261213-2">
+  <link rel="stylesheet" href="style.css?v=20261215">
 </head>
 <body>
 
@@ -80,6 +80,20 @@
 
       <details class="card" id="admin-panel" hidden>
         <summary>Admin panel</summary>
+        <section class="health" aria-label="Pipeline health">
+          <div class="row between">
+            <strong id="health-label" role="status">Pipeline activity</strong>
+            <button type="button" class="button" id="refresh-health">Refresh</button>
+          </div>
+          <div id="health-body" hidden>
+            <p id="last-success" class="small"></p>
+            <dl id="metrics"></dl>
+            <details>
+              <summary>Recent checks</summary>
+              <ol id="recent-checks"></ol>
+            </details>
+          </div>
+        </section>
         <p class="small">Check availability for the next gameweek. FPL data may be cached for up to 10 minutes.</p>
         <div class="row">
           <button class="button" data-command="squad">Watchlist squad</button>
@@ -120,7 +134,10 @@
           <input id="fpl-id" class="field" type="text" inputmode="numeric" placeholder="FPL team ID, like 123456" autocomplete="off">
           <button id="import-button" class="button primary" type="button">Import squad</button>
         </div>
-        <p class="small" id="import-status"></p>
+        <label class="sync-option"><input id="auto-sync" type="checkbox"> Automatically sync my FPL squad</label>
+        <p class="small">Refresh after each gameweek’s picks become public. Manual follows stay on your list. Import once to start, then use Save to change this option.</p>
+        <p class="small" id="sync-status"></p>
+        <p class="small" id="import-status" role="status"></p>
       </div>
 
       <div class="card">
