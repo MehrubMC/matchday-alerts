@@ -662,6 +662,38 @@ class TestDeadlineCheck(unittest.TestCase):
     HURT = [{"name": "Doku", "team": "Man City", "status": "d",
              "news": "Knock", "chance": 75}]
 
+    @patch("main.get_json")
+    def test_squad_report(self, fetch):
+        main.reset_run_caches()
+        self.addCleanup(main.reset_run_caches)
+        data = {"events": [dict(self.FPL["events"][0], id=12)],
+                "teams": [{"id": 1, "name": "Man City"},
+                          {"id": 2, "name": "Chelsea", "short_name": "CHE"}]}
+        fetch.return_value = [{"team_h": 1, "team_a": 2}, {"team_h": 2, "team_a": 1}]
+        start = NOW.replace(day=13, hour=15, minute=0)
+        fit = [dict(self.HURT[0], status="a", chance=None, news="")]
+        report = main.run_squad_report
+        self.assertFalse(report(start.replace(hour=14), data, fit, {}))
+        self.assertFalse(report(start.replace(day=14, hour=13), data, fit, {}))
+        self.assertFalse(report(start, data, [], {}))
+        fetch.assert_not_called()
+        [(key, message)] = report(start, data, fit, {})
+        self.assertIn("1 available", message)
+        self.assertIn("CHE (H), CHE (A)", message)
+        self.assertFalse(report(start, data, fit, {key: 1}))
+        [(other_key, warning)] = report(start, data, self.HURT, {})
+        self.assertIn("Knock", warning)
+        self.assertIn("75%", warning)
+        fetch.assert_called_once()
+        self.assertTrue(main.run_early_injury_check(
+            NOW, False, data, self.HURT, sent={other_key: 1}))
+
+    def test_report_without_fixtures(self):
+        [(key, message)] = main.run_squad_report(
+            NOW.replace(hour=8), self.FPL, self.HURT, {})
+        self.assertIn("Opponent data unavailable", message)
+        self.assertIn("Doku", message)
+
     def test_alert_goes_out_inside_the_two_hour_window(self):
         alerts = main.run_early_injury_check(NOW, False, self.FPL, self.HURT)
         self.assertEqual(len(alerts), 1)

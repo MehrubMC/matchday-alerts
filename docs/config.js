@@ -1,4 +1,4 @@
-// Fill these in after setting up Supabase and Discord (see DEPLOYMENT.md).
+// Fill these in after setting up Supabase and Discord.
 var CONFIG = {
   // the address of the Supabase function, shown after you deploy it
   API_URL: "https://mqaeajcyltjbtyfdwcjh.supabase.co/functions/v1/api",

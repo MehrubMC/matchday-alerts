@@ -1,11 +1,12 @@
 """
 Matchday Lineup and Injury Alert Pipeline
 
-Each time this script runs it does two checks:
-  1. Pre-deadline: once the next FPL deadline is under 120 minutes away, send
+Each time this script runs it does three checks:
+  1. Send a squad report 24 hours before the next FPL deadline.
+  2. Pre-deadline: once the next FPL deadline is under 120 minutes away, send
      my squad's status and any injury news (and any team-news headlines that
      mention my players).
-  2. Lineups: once a match is under 90 minutes from kickoff, look for the
+  3. Lineups: once a match is under 90 minutes from kickoff, look for the
      official lineup from ESPN on every run until it is out, then alert if it
      involves my watchlist.
 
@@ -81,7 +82,8 @@ KEEP_SENT_SECONDS = 3 * 24 * 60 * 60
 DB_SENT_SECONDS = 24 * 60 * 60
 
 # things fetched during one run, so 100 people don't mean 100 requests
-RUN_CACHE = {"pages": {}, "lineups": {}, "injuries": {}, "api_fixtures": {}, "pending": {}}
+RUN_CACHE = {"pages": {}, "lineups": {}, "injuries": {}, "api_fixtures": {},
+             "opponents": {}, "pending": {}}
 RUN_STATS = {}
 RUN_WARNINGS = set()
 
@@ -353,7 +355,7 @@ STATUS_NAMES = {"a": "Available", "d": "Doubtful", "i": "Injured",
 STATUS_ORDER = {"i": 0, "s": 0, "u": 0, "n": 0, "d": 1, "a": 2}
 
 
-def squad_table(player_clubs):
+def squad_table(player_clubs, opponents=None):
     """
     Turn my watchlist players into a neat text table (built with pandas):
     player, club, status and chance of playing. Players who are out or
@@ -380,11 +382,63 @@ def squad_table(player_clubs):
 
     # pad each column so the text lines up inside a Discord code block
     columns = ["Player", "Club", "Status", "Chance"]
+    if opponents is not None:
+        table["Opponent"] = table["Club"].map(opponents).fillna("Blank")
+        columns.insert(2, "Opponent")
     for column in columns:
         width = max(table[column].str.len().max(), len(column)) + 2
         table[column] = table[column].str.ljust(width)
     text = table[columns].to_string(index=False, justify="left")
     return "\n".join(line.rstrip() for line in text.split("\n"))
+
+
+def gameweek_opponents(fpl_data, event_id):
+    """Share one fixture lookup across subscribers, including failed lookups."""
+    cache = RUN_CACHE["opponents"]
+    if event_id not in cache:
+        fixtures = get_json(FPL_URL + "/fixtures/", {"event": event_id})
+        teams = {t["id"]: t for t in fpl_data["teams"]}
+        opponents = {}
+        for fixture in fixtures if isinstance(fixtures, list) else []:
+            home = teams.get(fixture.get("team_h"))
+            away = teams.get(fixture.get("team_a"))
+            if not home or not away:
+                continue
+            for team, rival, venue in [(home, away, "H"), (away, home, "A")]:
+                code = rival.get("short_name", rival["name"])
+                opponents.setdefault(team["name"], []).append(f"{code} ({venue})")
+        cache[event_id] = {club: ", ".join(matches)
+                           for club, matches in opponents.items()} or None
+    return cache[event_id]
+
+
+def run_squad_report(now, fpl_data, players, sent):
+    """Leave the final two hours to the separate injury alert."""
+    if not players:
+        return []
+    gameweek, deadline = get_next_fpl_deadline(fpl_data)
+    if not deadline or not DEADLINE_MINUTES < minutes_until(deadline, now) <= 24 * 60:
+        return []
+    key = "squad:" + gameweek
+    if key in sent:
+        return []
+    event = next(e for e in fpl_data["events"] if e.get("is_next"))
+    opponents = gameweek_opponents(fpl_data, event["id"]) if "id" in event else None
+    stamp = int(deadline.timestamp())
+    available = sum(p["status"] == "a" for p in players)
+    doubtful = sum(p["status"] == "d" for p in players)
+    out = len(players) - available - doubtful
+    lines = [f"**{gameweek} — Squad report**",
+             f"Deadline <t:{stamp}:F> (<t:{stamp}:R>)",
+             f"{available} available · {doubtful} doubtful · {out} unavailable",
+             "```", squad_table(players, opponents), "```"]
+    if opponents is None:
+        lines.append("Opponent data unavailable.")
+    flags = find_fpl_flags(players)
+    if flags:
+        lines.append("**Attention required**")
+        lines.extend(describe_flag(p) for p in flags)
+    return [(key, "\n".join(lines))]
 
 
 def reset_run_caches():
@@ -1393,7 +1447,7 @@ def send_demo_deadline_alert(watchlist):
 def process_user(user, now, today_text, force, fpl_data, all_fixtures, sent,
                  verbose=True):
     """
-    Run both checks for one person: the pre-deadline alert, then the lineup
+    Run deadline checks for one person, then the lineup
     alerts for their matches. Returns a list of (key, message) pairs.
     """
     watchlist = user["watchlist"]
@@ -1406,6 +1460,8 @@ def process_user(user, now, today_text, force, fpl_data, all_fixtures, sent,
             names = [p["name"] for p in player_clubs]
             names.extend(n for n in watchlist["players"] if n not in watchlist["player_ids"])
             watchlist = dict(watchlist, players=list(dict.fromkeys(names)))
+        if not force:
+            alerts.extend(run_squad_report(now, fpl_data, player_clubs, sent))
         alerts = alerts + run_early_injury_check(
             now, force, fpl_data, player_clubs, watchlist, sent, verbose)
 

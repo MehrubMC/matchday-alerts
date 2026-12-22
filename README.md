@@ -4,7 +4,7 @@ Python pipeline that checks soccer lineups and injury news against your own
 watchlist and sends alerts to a private Discord channel. It runs on a schedule
 through GitHub Actions.
 
-[Open the site](https://mehrubmc.github.io/matchday-alerts/) · [Try the demo](https://mehrubmc.github.io/matchday-alerts/?demo=1) · [Deploy or upgrade](DEPLOYMENT.md)
+[Open the site](https://mehrubmc.github.io/matchday-alerts/) · [Try the demo](https://mehrubmc.github.io/matchday-alerts/?demo=1)
 
 ## How the pieces fit together
 
@@ -52,7 +52,7 @@ alerts arrive on their own.
 - **Website:** plain HTML, CSS and JavaScript in `docs/`, hosted on GitHub Pages.
 - **Function:** `supabase/functions/api` finishes the Discord sign-in, imports FPL
   squads (FPL blocks browsers), saves settings and sends test alerts.
-- **Database:** subscribers, sent_alerts and pipeline_runs store private settings, delivery history and aggregate run metrics. [Database setup](DEPLOYMENT.md) includes the SQL and access controls.
+- **Database:** subscribers, sent_alerts and pipeline_runs store private settings, delivery history and aggregate run metrics.
 - **Pipeline:** with `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` set, one run loads
   every subscriber, fetches ESPN and FPL once, and sends each person only their
   own alerts. Without them it still runs for one person from `watchlist.json`.
@@ -69,10 +69,13 @@ The dashboard shows active watchlists, deliveries since midnight UTC, distinct f
 
 ## What it does
 
-1. **Once the next FPL deadline is under 120 minutes away:** sends (once per gameweek) a squad status table (built with
+1. **24 hours before the FPL deadline** the first scheduled check sends a squad report even if everyone is available.
+   It lists matched players, opponents, home or away, availability, and playing chances.
+   Discord shows the deadline in your time zone. Delayed checks can catch up until the final two hours.
+2. **Once the next FPL deadline is under 120 minutes away:** sends (once per gameweek) a squad status table (built with
    pandas, injured and doubtful players first), the injury details, and any team-news
    headlines that mention your players.
-2. **Once a match is under 90 minutes from kickoff:** looks for the official lineup on every run until ESPN has it, then pulls it for Premier
+3. **Once a match is under 90 minutes from kickoff:** looks for the official lineup on every run until ESPN has it, then pulls it for Premier
    League matches and matches involving your watched clubs. It alerts you if a
    watched player is starting, on the bench, or left out of the matchday squad
    entirely, and shows FPL injury news for players in that match. It also draws the starting XI in formation, with the bench listed underneath, for watched
@@ -109,8 +112,6 @@ node --test supabase/test-function.mjs tests-web/site.test.mjs
 12. `python main.py --subscribers` shows how many people are signed up (needs the Supabase settings).
 
 ## GitHub Actions
-
-Follow the [deployment guide](DEPLOYMENT.md) for the required secrets and dashboard setup.
 
 The workflow in `.github/workflows/matchday-alerts.yml` runs every 15 minutes.
 GitHub's own schedule is unreliable (it can skip runs for hours), so it's best to also
