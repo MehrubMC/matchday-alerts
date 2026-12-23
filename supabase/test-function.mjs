@@ -114,7 +114,8 @@ globalThis.fetch = async function (input, init) {
       elements: [
         { id: 1, web_name: "Haaland", first_name: "Erling", second_name: "Haaland", team: 10 },
         { id: 2, web_name: "Palmer", team: 20, status: "i", chance_of_playing_next_round: 0, news: "Knee" },
-        { id: 3, web_name: "Doku", team: 10 }
+        { id: 3, web_name: "Doku", team: 10 },
+        ...Array.from({ length: 12 }, (_, i) => ({ id: i + 4, web_name: "Player " + (i + 4), team: 20 }))
       ]
     });
   }
@@ -343,21 +344,31 @@ test("signed-in users can search all players without a team ID", async function 
   assert.equal((await call({ action: "players" })).status, 401);
   var result = await call({ action: "players", token: await signIn() });
   assert.equal(result.status, 200);
-  assert.equal(result.data.players.length, 3);
-  assert.deepEqual(result.data.players[0], { name: "Haaland", full: "Erling Haaland", club: "Man City" });
+  assert.equal(result.data.players.length, 15);
+  assert.deepEqual(result.data.players[0], { id: 1, name: "Haaland", full: "Erling Haaland", club: "Man City" });
+});
+
+test("importing an incomplete FPL squad fails", async function () {
+  resetWorld();
+  var token = await signIn();
+  var result = await call({ action: "import_fpl", token: token, team_id: "123" });
+  assert.equal(result.status, 502);
+  assert.match(result.data.error, /incomplete squad/);
 });
 
 test("importing an FPL team returns the players with their clubs", async function () {
   resetWorld();
   var token = await signIn();
+  world.fplPicks = Array.from({ length: 15 }, (_, i) => ({ element: i + 1 }));
   var result = await call({ action: "import_fpl", token: token, team_id: "123" });
   assert.equal(result.status, 200);
   assert.equal(result.data.team_name, "My Team");
   assert.equal(result.data.gameweek, 14);
   assert.deepEqual(result.data.players, [
-    { name: "Haaland", club: "Man City" },
-    { name: "Palmer", club: "Chelsea" },
-    { name: "Doku", club: "Man City" }
+    { id: 1, name: "Haaland", club: "Man City" },
+    { id: 2, name: "Palmer", club: "Chelsea" },
+    { id: 3, name: "Doku", club: "Man City" },
+    ...Array.from({ length: 12 }, (_, i) => ({ id: i + 4, name: "Player " + (i + 4), club: "Chelsea" }))
   ]);
 });
 
